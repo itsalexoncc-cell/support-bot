@@ -220,7 +220,7 @@
         var(--lg-shadow-card);
     }
 
-    .hero, .fcard {
+    .hero, .fcard, .cal-card {
       box-shadow:
         inset 0 2px 2.5px 0 var(--lg-rim-top),
         inset 0 10px 22px -8px var(--lg-rim-side),
@@ -232,7 +232,8 @@
     }
 
     /* Призматическая преломляющая кромка окна (эффект изогнутого края линзы) */
-    .hero::before, .fcard::before, .row::before, .item::before, .dlg-box::before, .nav::before {
+    .hero::before, .fcard::before, .cal-card::before, .cal-info::before,
+    .row::before, .item::before, .dlg-box::before, .nav::before {
       content: "";
       position: absolute;
       inset: -1px;
@@ -247,7 +248,7 @@
     }
 
     /* Внутренний глянцевый изгиб света на поверхности окна */
-    .hero::after, .fcard::after {
+    .hero::after, .fcard::after, .cal-card::after {
       content: "";
       position: absolute;
       inset: 1px;
@@ -454,11 +455,11 @@
       text-align: center;
     }
 
-    /* Кнопки быстрых действий (График, Позвонить, Написать, QR) */
+    /* Кнопки быстрых действий (Позвонить, Написать, QR) */
     .acts {
       display: flex;
       justify-content: center;
-      gap: 10px;
+      gap: 16px;
       width: 100%;
     }
     .acts button, .acts span.off {
@@ -472,12 +473,10 @@
       color: var(--tx);
       font-size: 12px;
       font-weight: 500;
-      flex: 1;
-      min-width: 0;
-      max-width: 78px;
+      min-width: 72px;
     }
     .acts .b {
-      width: 62px;
+      width: 68px;
       height: 50px;
       border-radius: 999px;
       color: var(--ac);
@@ -536,7 +535,7 @@
       white-space: nowrap;
     }
 
-    /* Списки (люди, закреп, уведомления) */
+    /* Списки (люди, уведомления) */
     .row {
       display: flex;
       align-items: center;
@@ -821,7 +820,16 @@
     /* =================================================================
        РАСПИСАНИЕ (стеклянный календарь с линзами дней)
        ================================================================= */
-    #cal { display: flex; flex-direction: column; gap: 14px; }
+    #cal { display: flex; flex-direction: column; gap: 12px; }
+    .cal-card {
+      border-radius: var(--r-xl);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      overflow: hidden;
+    }
+    .cal-card > * { position: relative; z-index: 1; }
     .cal-h { display: flex; align-items: center; justify-content: space-between; }
     .cal-t { font-weight: 700; font-size: 17px; text-transform: capitalize; letter-spacing: -0.01em; }
     .cal-g { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
@@ -924,20 +932,14 @@
       display: inline-block;
       flex: none;
     }
-    .cal-note { color: var(--hint); font-size: 13.5px; padding: 0 4px; }
+    .cal-note { color: var(--hint); font-size: 13.5px; }
     .cal-info {
-      position: relative;
-      background: var(--lg-surface-soft);
-      border: 1px solid var(--lg-border);
-      border-radius: 22px;
+      border-radius: var(--r-lg);
       padding: 15px 16px;
       display: flex;
       flex-direction: column;
       gap: 11px;
-      box-shadow:
-        inset 0 1.5px 1px 0 var(--lg-rim-top),
-        inset 0 -1.5px 2px 0 var(--lg-refract-deep),
-        0 4px 14px -4px rgba(15, 23, 42, 0.08);
+      overflow: hidden;
     }
     .cal-it { font-weight: 700; font-size: 16.5px; text-transform: capitalize; letter-spacing: -0.01em; }
     .cal-line { display: flex; align-items: center; gap: 8px; word-break: break-word; font-size: 14.5px; font-weight: 500; }
@@ -1080,7 +1082,6 @@
 
     var URLS = {
       colleagues: '/api/colleagues',
-      pins: '/api/pins',
       notifications: '/api/content/notifications',
       avlog: '/api/avatars/log',
       schedule: '/api/schedule'
@@ -1219,19 +1220,24 @@
       edit: '<path d="M4 20l1-4L16 5l3 3L8 19l-4 1z"/><path d="M14 7l3 3"/>',
       back: '<path d="M15 18l-6-6 6-6"/>',
       next: '<path d="M9 18l6-6-6-6"/>',
-      cal: '<rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5"/>',
+      schedule: '<rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3.5v3.5M15.5 3.5v3.5"/>',
       qr: '<rect x="4" y="4" width="6" height="6" rx="1.2"/><rect x="14" y="4" width="6" height="6" rx="1.2"/><rect x="4" y="14" width="6" height="6" rx="1.2"/><path d="M14 14h3v3M20 14v1M14 20h2M20 18v2h-2"/>',
       close: '<path d="M6 6l12 12M18 6L6 18"/>',
       eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
       eyeoff: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 4l16 16"/>',
       home: '<path d="M4 11l8-7 8 7"/><path d="M6.5 9.5V19.5h11V9.5"/>',
-      pins: '<path d="M9 4h6l-1 6 3 3H7l3-3-1-6z"/><path d="M12 13v7"/>',
       colleagues: '<circle cx="9.5" cy="9" r="3"/><path d="M4 19c.5-3 2.8-4.5 5.5-4.5s5 1.5 5.5 4.5"/><path d="M16 6.2a3 3 0 010 5.6M18 14.8c1.6.6 2.6 1.9 3 4.2"/>',
       notifications: '<path d="M7 17v-6a5 5 0 0110 0v6"/><path d="M5 17h14"/><path d="M10.5 20.5h3"/>'
     };
     function ico(k) { return '<svg class="i" viewBox="0 0 24 24">' + IC[k] + '</svg>'; }
 
-    var TABS = [['home', 'Главная'], ['pins', 'Закреп'], ['colleagues', 'Люди'], ['notifications', 'Уведомления']];
+    // Нижняя навигация
+    var TABS = [
+      ['home', 'Главная'],
+      ['schedule', 'График'],
+      ['colleagues', 'Люди'],
+      ['notifications', 'Уведомления']
+    ];
 
     function copyText(v) {
       var ok = false;
@@ -1354,7 +1360,7 @@
               '<h1>' + esc(me.bot) + '</h1>' +
               '<div class="subl">Мой круг общения</div>' +
             '</div>' +
-            '<div class="acts">' + act('cal', '1', 'График') + act('tel', h.phone, 'Позвонить') + act('mail', h.email, 'Написать') + act('qr', (me.qr || me.isAdmin) ? '1' : '', 'QR') + '</div>' +
+            '<div class="acts">' + act('tel', h.phone, 'Позвонить') + act('mail', h.email, 'Написать') + act('qr', (me.qr || me.isAdmin) ? '1' : '', 'QR') + '</div>' +
             '<div class="bio"><small>Обо мне</small>' +
               ((h.title || h.company)
                 ? (h.title ? '<p><b>' + esc(h.title) + '</b></p>' : '') + (h.company ? '<p>' + esc(h.company) + '</p>' : '')
@@ -1397,8 +1403,7 @@
         var c = e.target.closest('[data-c]');
         if (c) {
           var k = c.getAttribute('data-c');
-          if (k === 'cal') scheduleView();
-          else if (k === 'qr') qrDialog();
+          if (k === 'qr') qrDialog();
           else contact(k, c.getAttribute('data-v'));
           return;
         }
@@ -1423,14 +1428,22 @@
       }
       home.style.display = 'none';
       body.style.display = 'flex';
+
+      if (tab === 'schedule') {
+        body.innerHTML =
+          '<div class="sh"><div class="sec">Расписание</div></div>' +
+          '<div id="list"><div id="cal"></div></div>';
+        scheduleTab(my);
+        return;
+      }
+
       var title = TABS.filter(function(t) { return t[0] === tab; })[0][1],
-          canAdd = (tab === 'notifications' || tab === 'pins') && me.isAdmin;
+          canAdd = (tab === 'notifications') && me.isAdmin;
       body.innerHTML =
         '<div class="sh"><div class="sec">' + title + '</div>' +
         (canAdd ? '<button class="add" id="add">Добавить</button>' : '') +
         '</div><div id="list"></div>';
-      if (tab === 'pins') pinsView(my);
-      else if (tab === 'notifications') content(tab, my);
+      if (tab === 'notifications') content(tab, my);
       else people(tab, my);
     }
 
@@ -1441,54 +1454,6 @@
       list.innerHTML = '<div class="empty">Загрузка…</div>';
       getData(key).then(function(items) { if (my === seq) draw(items); })
         .catch(function() { if (my === seq) list.innerHTML = '<div class="empty">Не удалось загрузить.</div>'; });
-    }
-
-    function pinsView(my) {
-      var list = $('list');
-      function draw() {
-        var items = cache.pins || [];
-        if (!items.length) { list.innerHTML = '<div class="empty">Закреплённых сообщений пока нет.</div>'; return; }
-        list.innerHTML = items.map(function(p) {
-          return '<div class="item"><b>' +
-              '<span>' + (p.who ? '<span class="badge">' + esc(p.who) + '</span>' : '📌 Важное') + '</span>' +
-              '<span class="del" data-dp="' + p.id + '">' + ico('close') + '</span>' +
-            '</b><div class="txt">' + esc(p.text) + '</div></div>';
-        }).join('');
-      }
-      list.onclick = function(e) {
-        var del = e.target.closest('[data-dp]');
-        if (!del) return;
-        var dp = del.getAttribute('data-dp');
-        tg.showConfirm('Убрать сообщение из закрепа?', function(ok) {
-          if (!ok) return;
-          api('/api/pins?id=' + dp, {method: 'DELETE'}).then(function() {
-            cache.pins = cache.pins.filter(function(p) { return String(p.id) !== dp; });
-            if (my === seq) draw();
-          }).catch(function() { msg('Не удалось удалить'); });
-        });
-      };
-      withData('pins', my, draw);
-
-      var add = $('add');
-      if (add) add.onclick = function() {
-        getData('colleagues').then(function(users) {
-          var opts = '<option value="all">Всем друзьям</option>' +
-            users.map(function(u) { return '<option value="' + esc(u.ref) + '">' + esc(u.name) + '</option>'; }).join('');
-          sub('Новый закреп',
-            '<div class="fgrp"><label>Кому закрепить</label><select id="pr">' + opts + '</select></div>' +
-            '<div class="fgrp"><label>Текст сообщения</label><textarea id="px" rows="4" maxlength="1000" placeholder="Введите текст закрепа"></textarea></div>' +
-            '<button class="btn" id="ok">Закрепить</button>'
-          );
-          $('ok').onclick = function() {
-            var ref = $('pr').value, txt = $('px').value.trim();
-            if (!txt) return msg('Введите текст сообщения');
-            j('/api/pins', {method: 'POST', body: JSON.stringify({ref: ref, text: txt})})
-              .then(function() { return getData('pins', true); })
-              .then(shell)
-              .catch(function() { msg('Не удалось сохранить'); });
-          };
-        }).catch(function() { msg('Не удалось загрузить список друзей'); });
-      };
     }
 
     function people(kind, my) {
@@ -1716,9 +1681,9 @@
       }).catch(function() { msg('Не удалось загрузить QR-код'); });
     }
 
-    // ---- график работы ----
+    // ---- график работы (вкладка в нижней навигации) ----
     // На день можно отметить «Работа» и «Занят» одновременно (кружок заливается пополам); «Отпуск» исключает остальное.
-    var calY, calM, calSel = null, DEF_HOURS = '09:00-18:00',
+    var calY = null, calM = null, calSel = null, DEF_HOURS = '09:00-18:00',
         KINDS = [['work', 'Работа', 'k-work'], ['busy', 'Занят', 'k-busy'], ['vacation', 'Отпуск', 'k-vac']];
     function pad(n) { return (n < 10 ? '0' : '') + n; }
 
@@ -1744,14 +1709,14 @@
       return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString('ru-RU', {weekday: 'long', day: 'numeric', month: 'long'});
     }
 
-    function scheduleView() {
-      var d = new Date();
-      calY = d.getFullYear(); calM = d.getMonth();
-      calSel = calY + '-' + pad(calM + 1) + '-' + pad(d.getDate());
-      sub('', '<div id="cal"></div>');
-      var sh = document.querySelector('.sub-head');
-      if (sh) sh.remove(); // остаётся только системная кнопка «Назад» Telegram
-      $('cal').onclick = function(e) {
+    function scheduleTab(my) {
+      if (calY === null || calM === null || !calSel) {
+        var d = new Date();
+        calY = d.getFullYear(); calM = d.getMonth();
+        calSel = calY + '-' + pad(calM + 1) + '-' + pad(d.getDate());
+      }
+      var calEl = $('cal');
+      calEl.onclick = function(e) {
         var m = e.target.closest('[data-m]');
         if (m) {
           calM += Number(m.getAttribute('data-m'));
@@ -1772,14 +1737,15 @@
       };
       if (cache.schedule) drawCal();
       else {
-        $('cal').innerHTML = '<div class="empty">Загрузка…</div>';
-        getData('schedule').then(drawCal).catch(function() { if ($('cal')) $('cal').innerHTML = '<div class="empty">Не удалось загрузить.</div>'; });
+        calEl.innerHTML = '<div class="empty">Загрузка…</div>';
+        getData('schedule').then(function() { if (my === seq) drawCal(); })
+          .catch(function() { if (my === seq && $('cal')) $('cal').innerHTML = '<div class="empty">Не удалось загрузить.</div>'; });
       }
     }
 
     function infoHtml(map) {
-      if (!calSel) return '<div class="cal-note">Нажмите на день, чтобы увидеть подробности.</div>';
-      var m = map[calSel] || {}, h = '<div class="cal-info"><div class="cal-it">' + esc(fmtDate(calSel)) + '</div>';
+      if (!calSel) return '<div class="cal-info glass"><div class="cal-note">Нажмите на день, чтобы увидеть подробности.</div></div>';
+      var m = map[calSel] || {}, h = '<div class="cal-info glass"><div class="cal-it">' + esc(fmtDate(calSel)) + '</div>';
       if (me.isAdmin) {
         h += '<div class="cal-chips">' + KINDS.map(function(x) {
           return '<button class="cal-chip' + (x[0] in m ? ' sel' : '') + '" data-t="' + x[0] + '"><i class="' + x[2] + '"></i>' + x[1] + '</button>';
@@ -1794,7 +1760,7 @@
         if ('vacation' in m) lines.push(['k-vac', 'В отпуске']);
         h += lines.length ? lines.map(function(l) {
           return '<div class="cal-line"><i class="' + l[0] + '"></i><span>' + esc(l[1]) + '</span></div>';
-        }).join('') : '<div class="cal-note" style="padding:0">Отметок нет</div>';
+        }).join('') : '<div class="cal-note">Отметок нет</div>';
       }
       return h + '</div>';
     }
@@ -1809,7 +1775,8 @@
           t = new Date(),
           tk = t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()),
           html = '', i;
-      html += '<div class="stitle" style="text-align:center">Расписание</div><div class="cal-h"><button class="ib" data-m="-1" aria-label="Назад">' + ico('back') + '</button>' +
+      html += '<div class="cal-card glass">' +
+        '<div class="cal-h"><button class="ib" data-m="-1" aria-label="Назад">' + ico('back') + '</button>' +
         '<div class="cal-t">' + first.toLocaleDateString('ru-RU', {month: 'long', year: 'numeric'}) + '</div>' +
         '<button class="ib" data-m="1" aria-label="Вперёд">' + ico('next') + '</button></div><div class="cal-g">';
       ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].forEach(function(w) { html += '<div class="cal-w">' + w + '</div>'; });
@@ -1820,7 +1787,7 @@
       }
       html += '</div><div class="cal-leg">' + KINDS.map(function(x) {
         return '<span><i class="' + x[2] + '"></i>' + x[1] + '</span>';
-      }).join('') + '</div>' + infoHtml(map);
+      }).join('') + '</div></div>' + infoHtml(map);
       box.innerHTML = html;
     }
 
@@ -1960,7 +1927,6 @@
         return j('/api/me').then(function(d) {
           start(d);
           quiet('colleagues').then(function(items) { (items || []).forEach(function(u) { photoLoad(u.ref); }); });
-          quiet('pins');
           quiet('notifications');
           quiet('schedule');
           if (me.isAdmin) quiet('avlog');
@@ -1972,7 +1938,6 @@
       var go = j('/api/bootstrap').then(function(d) {
         boot = null;
         cache.colleagues = d.colleagues || [];
-        cache.pins = d.pins || [];
         cache.notifications = d.notifications || [];
         cache.schedule = d.schedule || [];
         if (d.me && d.me.isAdmin) cache.avlog = d.avlog || [];
