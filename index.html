@@ -199,19 +199,23 @@
     }
 
     /* =================================================================
-       ПРОГРЕССИВНОЕ РАЗМЫТИЕ У ВЕРХНЕЙ И НИЖНЕЙ КРОМОК СТРАНИЦЫ
+       БЕСШОВНОЕ ПРОГРЕССИВНОЕ РАЗМЫТИЕ У ВЕРХНЕЙ И НИЖНЕЙ КРОМОК
        ================================================================= */
     .top-blur {
       position: absolute;
       top: 0;
       left: 0;
       right: 0;
-      height: 28px;
+      height: 54px;
       pointer-events: none;
       z-index: 20;
     }
+    .top-blur.home-fade {
+      opacity: 0;
+      transition: opacity .16s ease-out;
+    }
     .top-blur.tall {
-      height: 82px;
+      height: 78px;
     }
     .top-blur .tb-1,
     .top-blur .tb-2,
@@ -220,28 +224,41 @@
       inset: 0;
     }
     .top-blur .tb-1 {
-      backdrop-filter: blur(5px) saturate(140%);
-      -webkit-backdrop-filter: blur(5px) saturate(140%);
-      mask-image: linear-gradient(to bottom, #000 0%, #000 36%, rgba(0, 0, 0, 0.35) 72%, transparent 100%);
-      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 36%, rgba(0, 0, 0, 0.35) 72%, transparent 100%);
+      backdrop-filter: blur(6px) saturate(145%);
+      -webkit-backdrop-filter: blur(6px) saturate(145%);
+      mask-image: linear-gradient(to bottom, #000 0%, #000 42%, rgba(0, 0, 0, 0.35) 74%, transparent 100%);
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 42%, rgba(0, 0, 0, 0.35) 74%, transparent 100%);
     }
     .top-blur .tb-2 {
-      backdrop-filter: blur(13px) saturate(170%);
-      -webkit-backdrop-filter: blur(13px) saturate(170%);
-      mask-image: linear-gradient(to bottom, #000 0%, #000 18%, rgba(0, 0, 0, 0.32) 52%, transparent 80%);
-      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 18%, rgba(0, 0, 0, 0.32) 52%, transparent 80%);
+      backdrop-filter: blur(14px) saturate(170%);
+      -webkit-backdrop-filter: blur(14px) saturate(170%);
+      mask-image: linear-gradient(to bottom, #000 0%, #000 24%, rgba(0, 0, 0, 0.34) 56%, transparent 86%);
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 24%, rgba(0, 0, 0, 0.34) 56%, transparent 86%);
     }
     .top-blur .tb-3 {
-      backdrop-filter: blur(22px) saturate(190%);
-      -webkit-backdrop-filter: blur(22px) saturate(190%);
+      backdrop-filter: blur(26px) saturate(185%);
+      -webkit-backdrop-filter: blur(26px) saturate(185%);
+      mask-image: linear-gradient(to bottom, #000 0%, #000 14%, rgba(0, 0, 0, 0.40) 40%, transparent 72%);
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 14%, rgba(0, 0, 0, 0.40) 40%, transparent 72%);
+    }
+    /* Незаметная вуаль поверх размытия: 100% цвет фона у самого края (0..16%), полностью убирает полоску стыка */
+    .top-blur .tb-veil {
+      position: absolute;
+      top: -2px;
+      left: 0;
+      right: 0;
+      bottom: 0;
       background: linear-gradient(
         to bottom,
-        rgba(var(--page-rgb), 0.82) 0%,
-        rgba(var(--page-rgb), 0.32) 44%,
+        var(--page) 0%,
+        var(--page) 16%,
+        rgba(var(--page-rgb), 0.92) 28%,
+        rgba(var(--page-rgb), 0.72) 42%,
+        rgba(var(--page-rgb), 0.42) 58%,
+        rgba(var(--page-rgb), 0.16) 74%,
+        rgba(var(--page-rgb), 0.04) 88%,
         rgba(var(--page-rgb), 0) 100%
       );
-      mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.62) 34%, transparent 68%);
-      -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0, 0, 0, 0.62) 34%, transparent 68%);
     }
 
     /* Деликатное размытие нижней кромки (контент при этом отчётливо просвечивает сквозь док) */
@@ -261,8 +278,8 @@
       -webkit-backdrop-filter: blur(7px) saturate(150%);
       background: linear-gradient(
         to top,
-        rgba(var(--page-rgb), 0.44) 0%,
-        rgba(var(--page-rgb), 0.14) 48%,
+        rgba(var(--page-rgb), 0.56) 0%,
+        rgba(var(--page-rgb), 0.20) 44%,
         rgba(var(--page-rgb), 0) 100%
       );
       mask-image: linear-gradient(to top, #000 0%, rgba(0, 0, 0, 0.55) 38%, transparent 100%);
@@ -414,7 +431,7 @@
       overflow-y: auto;
       -webkit-overflow-scrolling: touch;
       overscroll-behavior: contain;
-      padding: 68px 18px calc(env(safe-area-inset-bottom, 0px) + 106px);
+      padding: 74px 18px calc(env(safe-area-inset-bottom, 0px) + 106px);
     }
     #list::-webkit-scrollbar { display: none; }
 
@@ -592,7 +609,7 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 10px 18px 12px;
+      padding: 12px 18px 12px;
       pointer-events: none;
     }
     .sh {
@@ -831,7 +848,7 @@
       display: flex;
       flex-direction: column;
       gap: 14px;
-      padding: 68px 18px calc(env(safe-area-inset-bottom, 0px) + 42px);
+      padding: 74px 18px calc(env(safe-area-inset-bottom, 0px) + 42px);
     }
     .sub-wrap::-webkit-scrollbar { display: none; }
     .fcard {
@@ -1186,7 +1203,7 @@
       schedule: '/api/schedule'
     };
 
-    var TOP_BLUR_HTML = '<div class="tb-1"></div><div class="tb-2"></div><div class="tb-3"></div>';
+    var TOP_BLUR_HTML = '<div class="tb-1"></div><div class="tb-2"></div><div class="tb-3"></div><div class="tb-veil"></div>';
 
     function esc(s) {
       return String(s == null ? '' : s).replace(/[&<>"]/g, function(c) {
@@ -1441,6 +1458,12 @@
       });
     }
 
+    function syncHomeBlur() {
+      var hv = $('home-view'), hb = $('home-blur');
+      if (!hv || !hb) return;
+      hb.style.opacity = Math.min(1, Math.max(0, hv.scrollTop / 18)).toFixed(3);
+    }
+
     function shell() {
       setBack(false);
       var h = me.header,
@@ -1474,11 +1497,15 @@
           '</div>' +
           '<div id="body"></div>' +
         '</div>' +
-        '<div class="top-blur" id="home-blur" aria-hidden="true">' + TOP_BLUR_HTML + '</div>' +
+        '<div class="top-blur home-fade" id="home-blur" aria-hidden="true">' + TOP_BLUR_HTML + '</div>' +
         '<div class="bottom-blur" aria-hidden="true"><div class="bb-1"></div></div>' +
         '<div class="dock"><nav class="nav">' +
           TABS.map(function(t) { return '<button data-tab="' + t[0] + '">' + ico(t[0]) + t[1] + '</button>'; }).join('') +
         '</nav></div>';
+
+      var hv = $('home-view');
+      if (hv) hv.addEventListener('scroll', syncHomeBlur, {passive: true});
+      syncHomeBlur();
 
       photosLoad();
       bannerLoad();
@@ -1528,7 +1555,7 @@
         home.style.display = 'flex';
         body.style.display = 'none';
         body.innerHTML = '';
-        if (hBlur) hBlur.style.display = 'block';
+        if (hBlur) { hBlur.style.display = 'block'; syncHomeBlur(); }
         bannerLoad();
         return;
       }
@@ -2067,5 +2094,3 @@
         .catch(function(e) { if (!me || (e && (e.status === 401 || e.status === 403))) fail(e); });
     }
   </script>
-</body>
-</html>
