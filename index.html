@@ -289,7 +289,7 @@
     /* =================================================================
        СТЕКЛЯННЫЕ ОКНА И КАРТОЧКИ С ПРЕЛОМЛЕНИЕМ ПО КРАЯМ И ТЕНЯМИ
        ================================================================= */
-    .glass, .hero, .fcard, .row, .item, .empty {
+    .glass, .hero, .fcard, .row, .item, .empty, .lock-card {
       position: relative;
       isolation: isolate;
       background: var(--lg-surface);
@@ -308,7 +308,7 @@
         var(--lg-shadow-card);
     }
 
-    .hero, .fcard, .cal-card {
+    .hero, .fcard, .cal-card, .cal-mini, .lock-card {
       box-shadow:
         inset 0 2px 2.5px 0 var(--lg-rim-top),
         inset 0 10px 22px -8px var(--lg-rim-side),
@@ -320,7 +320,7 @@
     }
 
     /* Призматическая преломляющая кромка окна (эффект изогнутого края линзы) */
-    .hero::before, .fcard::before, .cal-card::before, .cal-info::before,
+    .hero::before, .fcard::before, .cal-card::before, .cal-mini::before, .cal-info::before, .lock-card::before,
     .row::before, .item::before, .dlg-box::before, .nav::before {
       content: "";
       position: absolute;
@@ -336,7 +336,7 @@
     }
 
     /* Внутренний глянцевый изгиб света на поверхности окна */
-    .hero::after, .fcard::after, .cal-card::after {
+    .hero::after, .fcard::after, .cal-card::after, .cal-mini::after, .lock-card::after {
       content: "";
       position: absolute;
       inset: 1px;
@@ -349,7 +349,7 @@
     /* =================================================================
        СТЕКЛЯННЫЕ КНОПКИ-ЛИНЗЫ И ПАРЯЩИЕ ВЕРХНИЕ КАПСУЛЫ
        ================================================================= */
-    .acts .b, .ib, .add, .hide, .rn, .cal-chip, .btn.ghost,
+    .acts .b, .ib, .add, .cnt-pill, .hide, .rn, .acc, .cal-chip, .btn.ghost,
     .sh .sec, .sub-head .stitle {
       position: relative;
       isolation: isolate;
@@ -371,8 +371,8 @@
     }
 
     /* Преломляющий ободок по краям кнопок и парящих верхних надписей */
-    .acts .b::before, .ib::before, .add::before, .btn::before, .hide::before,
-    .rn::before, .cal-chip::before, .sh .sec::before, .sub-head .stitle::before {
+    .acts .b::before, .ib::before, .add::before, .cnt-pill::before, .btn::before, .hide::before,
+    .rn::before, .acc::before, .cal-chip::before, .sh .sec::before, .sub-head .stitle::before {
       content: "";
       position: absolute;
       inset: -1px;
@@ -387,7 +387,7 @@
     }
 
     /* Внутренний выпуклый световой блик линзы */
-    .acts .b::after, .ib::after, .add::after, .btn::after,
+    .acts .b::after, .ib::after, .add::after, .cnt-pill::after, .btn::after,
     .sh .sec::after, .sub-head .stitle::after {
       content: "";
       position: absolute;
@@ -401,7 +401,7 @@
     }
 
     /* Активное нажатие — сжатие стеклянной капли */
-    .acts button:active .b, .ib:active, .add:active, .hide:active, .rn:active, .cal-chip:active {
+    .acts button:active .b, .ib:active, .add:active, .hide:active, .rn:active, .acc:active, .cal-chip:active {
       transform: scale(.92);
       box-shadow:
         inset 0 2px 2px 0 var(--lg-rim-top),
@@ -434,6 +434,11 @@
       padding: 74px 18px calc(env(safe-area-inset-bottom, 0px) + 106px);
     }
     #list::-webkit-scrollbar { display: none; }
+
+    /* Оптимальные отступы для раздела «График», чтобы крупный календарь влезал на пол-экрана */
+    #list.cal-list {
+      padding: 62px 16px calc(env(safe-area-inset-bottom, 0px) + 82px);
+    }
 
     /* Главная прокручивается сквозь весь экран, прямо за нижней панелью навигации */
     #home-view {
@@ -576,7 +581,7 @@
     }
     .acts .off { opacity: .42; }
 
-    /* Вложенная стеклянная карточка Обо мне */
+    /* Вложенная стеклянная карточка Информации */
     .bio {
       position: relative;
       align-self: stretch;
@@ -637,7 +642,7 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
-    .add {
+    .add, .cnt-pill {
       pointer-events: auto;
       display: inline-flex;
       align-items: center;
@@ -651,6 +656,13 @@
       white-space: nowrap;
       flex: none;
     }
+    .cnt-pill {
+      color: var(--tx);
+      font-size: 13.5px;
+      padding: 0 15px;
+      cursor: default;
+    }
+    .cnt-pill:empty { display: none; }
 
     /* Внутренний подзаголовок списка (например, «Аватарки · только админам») */
     .subsec {
@@ -661,7 +673,7 @@
       margin: 18px 6px 10px;
     }
 
-    /* Списки (люди, уведомления) */
+    /* Списки (коллеги, уведомления) */
     .row {
       display: flex;
       align-items: center;
@@ -687,7 +699,7 @@
     .nm b { font-size: 15.5px; font-weight: 600; }
     .nm small { color: var(--hint); font-size: 13px; margin-top: 1px; }
 
-    /* Аватарка-переключатель скрытия человека (для админа) */
+    /* Аватарка-переключатель скрытия коллеги (для админа) */
     .av-btn {
       position: relative;
       border: 0;
@@ -704,40 +716,37 @@
     .av-btn:active { transform: scale(.90); }
     .av-btn:disabled { opacity: .7; }
     .av-btn.is-hidden .av {
-      filter: grayscale(1) contrast(.92);
-      opacity: .62;
+      filter: grayscale(1) contrast(.94) brightness(1.02);
+      opacity: .52;
       background: linear-gradient(145deg, #9aa0a6, #7a8088);
+      transition: opacity .2s, filter .2s;
     }
-    .av-btn.is-hidden::before {
-      content: "";
+    /* Стеклянный значок «скрыт» в углу аватарки вместо перечёркивания */
+    .av-badge {
       position: absolute;
-      left: 50%;
-      top: 50%;
-      width: 46px;
-      height: 4.5px;
-      border-radius: 999px;
-      background: var(--page);
-      opacity: .90;
-      transform: translate(-50%, -50%) rotate(-45deg);
+      right: -3px;
+      bottom: -3px;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--hint);
+      background: var(--lg-surface-strong);
+      backdrop-filter: var(--lg-blur-btn);
+      -webkit-backdrop-filter: var(--lg-blur-btn);
+      border: 1px solid var(--lg-border);
+      box-shadow:
+        inset 0 1.5px 1px 0 var(--lg-rim-top),
+        inset 0 -1.5px 2px 0 var(--lg-refract-shade),
+        0 4px 9px -3px rgba(15, 23, 42, 0.26);
       pointer-events: none;
       z-index: 2;
     }
-    .av-btn.is-hidden::after {
-      content: "";
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      width: 44px;
-      height: 2.2px;
-      border-radius: 999px;
-      background: var(--tx);
-      opacity: .78;
-      transform: translate(-50%, -50%) rotate(-45deg);
-      pointer-events: none;
-      z-index: 3;
-    }
+    .av-badge svg.i { width: 12px; height: 12px; stroke-width: 2; }
 
-    /* Свайп-блок с кнопкой удаления под карточкой */
+    /* Свайп-блок с кнопкой удаления под карточкой коллеги */
     .swipe-wrap {
       position: relative;
       margin-bottom: 11px;
@@ -817,7 +826,7 @@
       gap: 6px;
       flex: none;
     }
-    .hide, .rn {
+    .hide, .rn, .acc {
       color: var(--ac);
       width: 36px;
       height: 36px;
@@ -827,7 +836,18 @@
       justify-content: center;
       flex: none;
     }
-    .hide svg.i, .rn svg.i { width: 18px; height: 18px; }
+    .hide svg.i, .rn svg.i, .acc svg.i { width: 18px; height: 18px; }
+    .acc:not(.on) { color: var(--hint); }
+    .acc.on {
+      color: #1f9d55;
+      background: rgba(52, 199, 89, 0.16);
+      border-color: rgba(52, 199, 89, 0.36);
+    }
+    html[data-theme="dark"] .acc.on {
+      color: #4ade80;
+      background: rgba(52, 199, 89, 0.22);
+      border-color: rgba(52, 199, 89, 0.40);
+    }
     .st-row {
       display: flex;
       flex-wrap: wrap;
@@ -844,7 +864,167 @@
       display: inline-block;
     }
     .stt.on { color: #1f9d55; background: rgba(52, 199, 89, 0.16); border: 1px solid rgba(52, 199, 89, 0.28); }
+    html[data-theme="dark"] .stt.on { color: #4ade80; }
     .stt.off { color: #e5484d; background: rgba(229, 72, 77, 0.15); border: 1px solid rgba(229, 72, 77, 0.28); }
+    .stt.lock { color: var(--hint); background: var(--lg-surface-soft); border: 1px solid var(--lg-border); }
+
+    /* Раздел «Коллектив» — полукруглые стеклянные капсулы */
+    .ppl-list .row {
+      border-radius: 999px;
+      padding: 6px 16px 6px 6px;
+      gap: 11px;
+    }
+    .ppl-list .swipe-wrap {
+      border-radius: 999px;
+    }
+    .ppl-list .swipe-card {
+      padding: 6px 10px 6px 6px;
+    }
+    .ppl-list .swipe-del {
+      border-radius: 999px;
+    }
+    .ppl-list .nm {
+      padding: 3px 0;
+    }
+    .ppl-list .st-row {
+      margin-top: 4px;
+    }
+
+    /* =================================================================
+       ЗАГЛУШКА: ДОСТУП ТОЛЬКО ДЛЯ ДЕЙСТВУЮЩИХ КОЛЛЕГ
+       ================================================================= */
+    .lock-wrap {
+      height: 100%;
+      width: 100%;
+      display: flex;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 24px 18px calc(env(safe-area-inset-bottom, 0px) + 24px);
+    }
+    .lock-wrap::-webkit-scrollbar { display: none; }
+    /* Баннер + карточка: центр по вертикали, а при нехватке места — прокрутка без обрезки сверху */
+    .lock-inner {
+      width: 100%;
+      margin: auto 0;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .lock-card {
+      width: 100%;
+      border-radius: var(--r-xl);
+      padding: 30px 22px 22px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 14px;
+    }
+    .lock-card > * { position: relative; z-index: 1; }
+    .lock-ico {
+      width: 82px;
+      height: 82px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ac);
+      background: linear-gradient(155deg, rgba(var(--ac-rgb), 0.20) 0%, rgba(var(--ac-rgb), 0.06) 100%);
+      border: 1px solid rgba(var(--ac-rgb), 0.28);
+      box-shadow:
+        inset 0 2px 2px 0 var(--lg-rim-top),
+        inset 0 -3px 6px 0 rgba(var(--ac-rgb), 0.14),
+        0 14px 28px -10px rgba(var(--ac-rgb), 0.34),
+        0 4px 12px -4px rgba(15, 23, 42, 0.10);
+    }
+    .lock-ico svg.i {
+      width: 38px;
+      height: 38px;
+      stroke-width: 1.65;
+    }
+    .lock-bot {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--hint);
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: var(--lg-surface-soft);
+      border: 1px solid var(--lg-border);
+      box-shadow: inset 0 1px 1px 0 var(--lg-rim-top);
+    }
+    .lock-title {
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.24;
+      color: var(--tx);
+    }
+    .lock-desc {
+      font-size: 15px;
+      line-height: 1.46;
+      color: var(--hint);
+      max-width: 310px;
+    }
+    .lock-chat-note {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-align: left;
+      padding: 13px 15px;
+      margin-top: 2px;
+      border-radius: 20px;
+      background: rgba(52, 199, 89, 0.11);
+      border: 1px solid rgba(52, 199, 89, 0.28);
+      box-shadow: inset 0 1.5px 1px 0 var(--lg-rim-top);
+    }
+    html[data-theme="dark"] .lock-chat-note {
+      background: rgba(52, 199, 89, 0.14);
+      border-color: rgba(52, 199, 89, 0.32);
+    }
+    .lock-chat-ic {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #1f9d55;
+      background: rgba(52, 199, 89, 0.18);
+      border: 1px solid rgba(52, 199, 89, 0.30);
+    }
+    html[data-theme="dark"] .lock-chat-ic { color: #4ade80; }
+    .lock-chat-ic svg.i { width: 20px; height: 20px; }
+    .lock-chat-tx {
+      flex: 1;
+      min-width: 0;
+    }
+    .lock-chat-tx b {
+      display: block;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--tx);
+    }
+    .lock-chat-tx span {
+      display: block;
+      margin-top: 2px;
+      font-size: 13px;
+      line-height: 1.35;
+      color: var(--hint);
+    }
+    .lock-card .btn {
+      margin-top: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .lock-card .btn svg.i {
+      width: 19px;
+      height: 19px;
+    }
 
     .del svg.i { width: 17px; height: 17px; display: block; }
     .item b span.del {
@@ -877,6 +1057,14 @@
       padding: 14px 16px;
       margin-bottom: 11px;
     }
+    .item.abs-notif {
+      border-color: rgba(255, 149, 0, 0.36);
+      box-shadow:
+        inset 0 2px 2px 0 var(--lg-rim-top),
+        inset 0 -2px 4px 0 rgba(255, 149, 0, 0.14),
+        0 12px 22px -10px rgba(255, 149, 0, 0.22),
+        var(--lg-shadow-card);
+    }
     .item b {
       display: flex;
       justify-content: space-between;
@@ -897,6 +1085,12 @@
       padding: 3px 10px;
       border-radius: 999px;
     }
+    .badge.abs {
+      color: #d97706;
+      background: rgba(255, 149, 0, 0.14);
+      border-color: rgba(255, 149, 0, 0.32);
+    }
+    html[data-theme="dark"] .badge.abs { color: #ffb340; }
 
     /* =================================================================
        ПАРЯЩИЙ СТЕКЛЯННЫЙ ДОК ПОВЕРХ ПРОКРУЧИВАЕМОГО КОНТЕНТА
@@ -1082,32 +1276,56 @@
         inset 0 -1.5px 2px rgba(229, 72, 77, 0.18),
         0 8px 16px -6px rgba(229, 72, 77, 0.22);
     }
+    .btn.sm {
+      padding: 10px 14px;
+      font-size: 14px;
+    }
 
     /* =================================================================
-       РАСПИСАНИЕ (стеклянный календарь без обрезки теней)
+       ГРАФИК РАБОТЫ — КРУПНЫЙ КАЛЕНДАРЬ + ПЛАВНЫЙ FLIP-ПЕРЕХОД В МИНИ-ОКНО
        ================================================================= */
-    #cal { display: flex; flex-direction: column; gap: 14px; }
-    .cal-card {
-      border-radius: var(--r-xl);
-      padding: 16px;
+    #cal {
+      position: relative;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 12px;
+      --cal-ease: cubic-bezier(0.32, 0.72, 0, 1);
+    }
+    .cal-card {
+      position: relative;
+      z-index: 2;
+      border-radius: var(--r-xl);
+      padding: 16px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transform-origin: top center;
+      will-change: transform, opacity;
     }
     .cal-card > * { position: relative; z-index: 1; }
-    .cal-h { display: flex; align-items: center; justify-content: space-between; }
-    .cal-t { font-weight: 700; font-size: 17px; text-transform: capitalize; letter-spacing: -0.01em; }
-    .cal-g { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+    .cal-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .cal-h .ib { width: 40px; height: 40px; }
+    .cal-h .ib svg.i { width: 20px; height: 20px; }
+    .cal-t { font-weight: 700; font-size: 17.5px; text-transform: capitalize; letter-spacing: -0.015em; }
+    .cal-g {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 6px;
+      justify-items: center;
+      align-items: center;
+    }
     .cal-w { color: var(--hint); font-size: 12px; font-weight: 600; text-align: center; padding: 2px 0; }
     .cal-d {
       position: relative;
+      width: 100%;
+      max-width: 48px;
       aspect-ratio: 1;
       border: 1px solid var(--lg-border);
       border-radius: 50%;
       background: var(--lg-surface-soft);
       color: var(--tx);
       font: inherit;
-      font-size: 14.5px;
+      font-size: 15.5px;
       font-weight: 500;
       display: flex;
       align-items: center;
@@ -1117,11 +1335,12 @@
         inset 0 1.5px 1px 0 var(--lg-rim-top),
         inset 0 -1.5px 2px 0 var(--lg-refract-deep),
         0 3px 8px -3px rgba(15, 23, 42, 0.08);
-      transition: transform .18s var(--spring), background .18s, box-shadow .18s;
+      transition: transform .22s var(--spring), background .2s, box-shadow .2s;
+      will-change: transform;
     }
     .cal-d:active { transform: scale(.88); }
     .cal-d.e { visibility: hidden; pointer-events: none; border: 0; background: none; box-shadow: none; }
-    .cal-d.on {
+    .cal-d.on, .cal-mini-day.on {
       background: linear-gradient(150deg, rgba(var(--ac-rgb), 0.96), rgba(var(--ac-rgb), 0.78));
       border-color: rgba(255, 255, 255, 0.48);
       color: var(--act);
@@ -1131,7 +1350,7 @@
         inset 0 -2px 3px rgba(0, 0, 0, 0.20),
         0 6px 14px -4px rgba(var(--ac-rgb), 0.42);
     }
-    .cal-d.busy {
+    .cal-d.busy, .cal-mini-day.busy {
       background: linear-gradient(150deg, #ffb340, #ff9500);
       border-color: rgba(255, 255, 255, 0.48);
       color: #fff;
@@ -1141,7 +1360,7 @@
         inset 0 -2px 3px rgba(0, 0, 0, 0.18),
         0 6px 14px -4px rgba(255, 149, 0, 0.42);
     }
-    .cal-d.both {
+    .cal-d.both, .cal-mini-day.both {
       background: linear-gradient(90deg, rgba(var(--ac-rgb), 0.95) 50%, #ff9f0a 50%);
       border-color: rgba(255, 255, 255, 0.48);
       color: #fff;
@@ -1151,7 +1370,7 @@
         inset 0 -2px 3px rgba(0, 0, 0, 0.20),
         0 6px 14px -4px rgba(15, 23, 42, 0.26);
     }
-    .cal-d.vac {
+    .cal-d.vac, .cal-mini-day.vac {
       background: linear-gradient(150deg, #3fd466, #28b44c);
       border-color: rgba(255, 255, 255, 0.48);
       color: #fff;
@@ -1171,43 +1390,161 @@
         inset 0 0 0 2px rgba(255, 255, 255, 0.88),
         0 6px 16px -4px rgba(0, 0, 0, 0.24);
     }
-    .cal-d.sel {
-      outline: 2.5px solid var(--tx);
-      outline-offset: 2px;
-      transform: scale(1.05);
+    /* Точка наличия комментария об отсутствии */
+    .cal-d.has-note::after,
+    .cal-mini-day.has-note::after {
+      content: "";
+      position: absolute;
+      bottom: 4px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #ff9500;
+      box-shadow: 0 0 6px rgba(255, 149, 0, 0.85);
     }
+    .cal-d.sick.has-note::after,
+    .cal-d.vac.has-note::after,
+    .cal-mini-day.sick.has-note::after,
+    .cal-mini-day.vac.has-note::after {
+      background: #fff;
+      box-shadow: 0 0 5px rgba(255, 255, 255, 0.9);
+    }
+
+    /* Мини-окно выбранного дня (полукруглая капсула в пол-экрана) */
+    .cal-day-wrap {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      transform-origin: top center;
+    }
+    .cal-mini {
+      width: fit-content;
+      min-width: 158px;
+      max-width: 56%;
+      align-self: flex-start;
+      border-radius: 999px;
+      padding: 7px 14px 7px 7px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-align: left;
+      color: var(--tx);
+      transition: transform .22s var(--spring), box-shadow .22s var(--spring);
+      transform-origin: left center;
+      will-change: transform, opacity;
+    }
+    .cal-mini > * { position: relative; z-index: 1; }
+    .cal-mini:active { transform: scale(.96); }
+    .cal-mini-day {
+      position: relative;
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      flex: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--tx);
+      background: var(--lg-surface-soft);
+      border: 1px solid var(--lg-border);
+      box-shadow:
+        inset 0 1.5px 1px 0 var(--lg-rim-top),
+        inset 0 -1.5px 2px 0 var(--lg-refract-deep),
+        0 4px 10px -3px rgba(15, 23, 42, 0.10);
+      will-change: transform;
+    }
+    .cal-mini-meta {
+      flex: 1;
+      min-width: 0;
+      line-height: 1.15;
+    }
+    .cal-mini-date {
+      font-size: 14.5px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .cal-mini-sub {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--hint);
+      margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .cal-mini-arrow {
+      flex: none;
+      width: 20px;
+      height: 20px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ac);
+    }
+    .cal-mini-arrow svg {
+      width: 11px;
+      height: 8px;
+      display: block;
+    }
+
+    /* Слой уходящего экрана во время плавного FLIP-перехода */
+    .cal-leaving {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 1;
+      pointer-events: none;
+    }
+    .cal-g.anim-next {
+      animation: calSlideNext .42s var(--cal-ease) both;
+    }
+    .cal-g.anim-prev {
+      animation: calSlidePrev .42s var(--cal-ease) both;
+    }
+
+    @keyframes calSlideNext {
+      0% { opacity: 0; transform: translateX(18px); }
+      100% { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes calSlidePrev {
+      0% { opacity: 0; transform: translateX(-18px); }
+      100% { opacity: 1; transform: translateX(0); }
+    }
+
     .k-work { background: var(--ac); }
     .k-busy { background: #ff9f0a; }
     .k-vac { background: #34c759; }
-    .cal-leg {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px 14px;
-      color: var(--hint);
-      font-size: 12.5px;
-      font-weight: 500;
-      padding: 2px 4px 0;
-    }
-    .cal-leg span { display: flex; align-items: center; gap: 6px; }
-    .cal-leg i, .cal-chip i, .cal-line i {
+    .k-abs { background: #ff9500; }
+
+    .cal-chip i, .cal-line i {
       width: 9px;
       height: 9px;
       border-radius: 50%;
       display: inline-block;
       flex: none;
     }
+
     .cal-note { color: var(--hint); font-size: 13.5px; }
     .cal-info {
       border-radius: var(--r-lg);
-      padding: 15px 16px;
+      padding: 14px 15px;
       display: flex;
       flex-direction: column;
       gap: 11px;
+      transform-origin: left top;
+      will-change: transform, opacity;
     }
     .cal-info > * { position: relative; z-index: 1; }
-    .cal-it { font-weight: 700; font-size: 16.5px; text-transform: capitalize; letter-spacing: -0.01em; }
     .cal-line { display: flex; align-items: center; gap: 8px; word-break: break-word; font-size: 14.5px; font-weight: 500; }
+
     .cal-chips { display: flex; gap: 6px; }
     .cal-chip {
       flex: 1;
@@ -1231,6 +1568,80 @@
         inset 0 2px 1.5px 0 var(--lg-rim-top),
         inset 0 -2px 3px 0 var(--lg-refract-shade),
         0 8px 16px -6px rgba(15, 23, 42, 0.16);
+    }
+
+    /* Блок комментария об отсутствии */
+    .abs-box {
+      margin-top: 2px;
+      padding-top: 10px;
+      border-top: 1px solid var(--lg-sep);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .abs-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--hint);
+    }
+    .abs-saved {
+      background: rgba(255, 149, 0, 0.12);
+      border: 1px solid rgba(255, 149, 0, 0.28);
+      border-radius: 16px;
+      padding: 10px 13px;
+      font-size: 14px;
+      line-height: 1.4;
+      word-break: break-word;
+    }
+    .abs-saved small {
+      display: block;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #d97706;
+      margin-bottom: 3px;
+    }
+    html[data-theme="dark"] .abs-saved small { color: #ffb340; }
+    .abs-actions { display: flex; gap: 8px; }
+    .abs-actions .btn { flex: 1; }
+    .abs-actions .btn.danger { flex: 0 0 auto; width: auto; padding: 10px 14px; }
+
+    /* Адаптация под компактное окно Telegram Mini App (крупные кнопки, но без прокрутки) */
+    @media (max-height: 560px) {
+      #list.cal-list {
+        padding: 58px 14px calc(env(safe-area-inset-bottom, 0px) + 78px);
+      }
+      .cal-card {
+        padding: 12px 11px;
+        gap: 8px;
+      }
+      .cal-h .ib { width: 36px; height: 36px; }
+      .cal-h .ib svg.i { width: 18px; height: 18px; }
+      .cal-t { font-size: 16.5px; }
+      .cal-w { font-size: 11.5px; padding: 1px 0; }
+      .cal-g { gap: 4px 5px; }
+      .cal-d { max-width: 42px; font-size: 15px; }
+      .cal-d.has-note::after { bottom: 3px; width: 4.5px; height: 4.5px; }
+      .cal-day-wrap { gap: 10px; }
+      .cal-mini { padding: 6px 13px 6px 6px; gap: 8px; min-width: 148px; }
+      .cal-mini-day { width: 38px; height: 38px; font-size: 15px; }
+      .cal-mini-date { font-size: 14px; }
+      .cal-mini-sub { font-size: 11px; }
+      .cal-info { padding: 12px 13px; gap: 9px; }
+      .abs-box { padding-top: 8px; gap: 6px; }
+      .abs-box textarea { padding: 9px 12px; font-size: 15px; }
+    }
+    @media (max-height: 440px) {
+      #list.cal-list {
+        padding: 54px 14px calc(env(safe-area-inset-bottom, 0px) + 74px);
+      }
+      .cal-card { padding: 10px 10px; gap: 6px; }
+      .cal-h .ib { width: 34px; height: 34px; }
+      .cal-g { gap: 3px 4px; }
+      .cal-d { max-width: 37px; font-size: 14px; }
     }
 
     input[type=file] { font-size: 14px; padding: 9px 12px; }
@@ -1319,6 +1730,26 @@
       opacity: 1;
       transform: translate(-50%, 0) scale(1);
     }
+
+    /* Чистый кружок загрузки по центру экрана без окна */
+    .boot-loader {
+      height: 100%;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .spinner {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 3px solid rgba(var(--ac-rgb), 0.18);
+      border-top-color: var(--ac);
+      animation: spin .75s linear infinite;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
   </style>
 </head>
 <body>
@@ -1389,7 +1820,7 @@
 
     // Кэш: повторный запрос идёт в сеть только при force
     var inflight = {};
-    var boot = null;   // общий запрос запуска (/api/bootstrap): пока он в пути, вкладки ждут его, а не шлют свои
+    var boot = null;
     function getData(key, force) {
       if (!force && cache[key]) return Promise.resolve(cache[key]);
       if (!force && boot) {
@@ -1499,6 +1930,10 @@
       home: '<path d="M4 11l8-7 8 7"/><path d="M6.5 9.5V19.5h11V9.5"/>',
       colleagues: '<circle cx="9.5" cy="9" r="3"/><path d="M4 19c.5-3 2.8-4.5 5.5-4.5s5 1.5 5.5 4.5"/><path d="M16 6.2a3 3 0 010 5.6M18 14.8c1.6.6 2.6 1.9 3 4.2"/>',
       notifications: '<path d="M7 17v-6a5 5 0 0110 0v6"/><path d="M5 17h14"/><path d="M10.5 20.5h3"/>',
+      lock: '<rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+      unlock: '<rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 017.5-1.9"/>',
+      shieldLock: '<path d="M12 2.8l7.2 3v5.4c0 4.8-3.1 8.5-7.2 10-4.1-1.5-7.2-5.2-7.2-10V5.8L12 2.8z"/><rect x="8.8" y="11.2" width="6.4" height="5" rx="1.3"/><path d="M10.2 11.2V9.8a1.8 1.8 0 013.6 0v1.4"/>',
+      chat: '<path d="M20 11.5a7.5 7.5 0 01-10.9 6.7L4 19.5l1.3-4.6A7.5 7.5 0 1120 11.5z"/>',
       trash: '<path d="M4.5 7h15M9.5 7V5a1.5 1.5 0 011.5-1.5h2A1.5 1.5 0 0114.5 5v2M7 7l.8 11.6A2 2 0 009.8 20.5h4.4a2 2 0 002-1.9L17 7M10 11v5.5M14 11v5.5"/>'
     };
     function ico(k) { return '<svg class="i" viewBox="0 0 24 24">' + IC[k] + '</svg>'; }
@@ -1535,7 +1970,7 @@
       }
       if (tg.showPopup) {
         tg.showPopup({
-          title: val, message: 'Что сделать?',
+          title: val, message: '⠀',
           buttons: [{id: 'go', type: 'default', text: go}, {id: 'cp', type: 'default', text: cp}, {type: 'cancel'}]
         }, actGo);
       } else if (confirm(go + '?')) actGo('go');
@@ -1582,6 +2017,32 @@
       });
     }
 
+    // Разметка баннера — общая для главной и заглушки
+    function bannerHtml() {
+      if (!bannerVisible()) return '';
+      var url = me.banner.url || '',
+          ready = bannerUrl && bannerVer === (me.banner.v || 1);
+      return '<a class="ad-banner' + (ready ? ' on' : '') + (url ? ' link' : '') + '" id="ad-banner"' +
+               (url ? ' href="' + esc(url) + '" target="_blank" rel="noopener"' : '') + '>' +
+               '<img id="ad-img"' + (ready ? ' src="' + bannerUrl + '"' : '') + ' alt="">' +
+             '</a>';
+    }
+
+    // Клик по баннеру. true — клик обработан
+    function bannerClick(e) {
+      var ad = e.target.closest('#ad-banner');
+      if (!ad) return false;
+      e.preventDefault();
+      var u = me && me.banner && me.banner.url;
+      if (!u) return true;
+      try {
+        if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(u) && tg && tg.openTelegramLink) tg.openTelegramLink(u);
+        else if (tg && tg.openLink) tg.openLink(u);
+        else window.open(u, '_blank');
+      } catch(_) { location.href = u; }
+      return true;
+    }
+
     function bannerEncode(file) {
       return createImageBitmap(file).then(function(img) {
         var s = Math.min(1, 1000 / Math.max(img.width, img.height)),
@@ -1616,18 +2077,49 @@
       hb.style.opacity = Math.min(1, Math.max(0, hv.scrollTop / 18)).toFixed(3);
     }
 
+    function isLocked(d) {
+      return !!(d && !d.isAdmin && !d.canView);
+    }
+
+    function lockedView() {
+      setBack(false);
+      app.innerHTML =
+        '<div class="lock-wrap">' +
+          '<div class="lock-inner">' +
+            bannerHtml() +
+            '<div class="lock-card">' +
+              '<div class="lock-ico">' + ico('shieldLock') + '</div>' +
+              (me && me.bot ? '<div class="lock-bot">' + esc(me.bot) + '</div>' : '') +
+              '<div class="lock-title">Доступ ограничен</div>' +
+              '<div class="lock-desc">Эта страница доступна только для близкого круга.</div>' +
+              '<div class="lock-chat-note">' +
+                '<div class="lock-chat-ic">' + ico('chat') + '</div>' +
+                '<div class="lock-chat-tx">' +
+                  '<b>Общение по-прежнему доступно</b>' +
+                  '<span>Вы можете свободно писать сообщения в чат с ботом — они доходят как обычно.</span>' +
+                '</div>' +
+              '</div>' +
+              '<button type="button" class="btn" id="lock-close">' + ico('chat') + '<span>Вернуться в чат</span></button>' +
+            '</div>' +
+          '</div>' +
+        '</div>';
+
+      app.onclick = bannerClick;
+      bannerLoad();
+
+      var closeBtn = $('lock-close');
+      if (closeBtn) {
+        closeBtn.onclick = function() {
+          try { tg.HapticFeedback.impactOccurred('light'); } catch(_) {}
+          if (tg && tg.close) tg.close();
+        };
+      }
+    }
+
     function shell() {
       setBack(false);
       var h = me.header,
-          bShow = bannerVisible(),
-          bUrl = bShow ? (me.banner.url || '') : '',
-          bReady = bShow && bannerUrl && bannerVer === (me.banner.v || 1),
-          bHtml = bShow
-            ? '<a class="ad-banner' + (bReady ? ' on' : '') + (bUrl ? ' link' : '') + '" id="ad-banner"' +
-                (bUrl ? ' href="' + esc(bUrl) + '" target="_blank" rel="noopener"' : '') + '>' +
-                '<img id="ad-img"' + (bReady ? ' src="' + bannerUrl + '"' : '') + ' alt="">' +
-              '</a>'
-            : '';
+          bHtml = bannerHtml();
       app.innerHTML =
         '<div id="stage">' +
           '<div id="home-view">' +
@@ -1662,18 +2154,7 @@
       photosLoad();
       bannerLoad();
       app.onclick = function(e) {
-        var ad = e.target.closest('#ad-banner');
-        if (ad) {
-          e.preventDefault();
-          var u = me && me.banner && me.banner.url;
-          if (!u) return;
-          try {
-            if (/^https?:\/\/(t\.me|telegram\.me)\//i.test(u) && tg && tg.openTelegramLink) tg.openTelegramLink(u);
-            else if (tg && tg.openLink) tg.openLink(u);
-            else window.open(u, '_blank');
-          } catch(_) { location.href = u; }
-          return;
-        }
+        if (bannerClick(e)) return;
         var t = e.target.closest('[data-tab]');
         if (t) {
           var nextTab = t.getAttribute('data-tab');
@@ -1724,7 +2205,7 @@
 
       if (tab === 'schedule') {
         body.innerHTML =
-          '<div id="list"><div id="cal"></div></div>' +
+          '<div id="list" class="cal-list"><div id="cal"></div></div>' +
           '<div class="top-blur tall" aria-hidden="true">' + TOP_BLUR_HTML + '</div>' +
           '<div class="sh"><div class="sec"><span>Расписание</span></div></div>';
         scheduleTab(my);
@@ -1734,7 +2215,7 @@
       var title = TABS.filter(function(t) { return t[0] === tab; })[0][1],
           canAdd = (tab === 'notifications') && me.isAdmin;
       body.innerHTML =
-        '<div id="list"></div>' +
+        '<div id="list"' + (tab === 'colleagues' ? ' class="ppl-list"' : '') + '></div>' +
         '<div class="top-blur tall" aria-hidden="true">' + TOP_BLUR_HTML + '</div>' +
         '<div class="sh"><div class="sec"><span>' + title + '</span></div>' +
         (canAdd ? '<button class="add" id="add">Добавить</button>' : '') +
@@ -1743,7 +2224,6 @@
       else people(tab, my);
     }
 
-    // Рисует список сразу из кэша; спиннер только если кэша нет (ошибка первой загрузки)
     function withData(key, my, draw) {
       var list = $('list');
       if (cache[key]) return draw(cache[key]);
@@ -1801,12 +2281,11 @@
         list.innerHTML = items.map(function(u) {
           var adm = me.isAdmin, badges = '', attrs = ' data-u="' + esc(u.username || '') + '" data-r="' + esc(u.ref) + '" data-n="' + esc(u.name) + '"';
           if (adm) {
-            if (u.blocked || u.hidden) {
-              badges = '<div class="st-row">' +
-                (u.blocked ? '<span class="stt off">заблокировал бота</span>' : '') +
-                (u.hidden ? '<span class="stt off">скрыт</span>' : '') +
-              '</div>';
-            }
+            badges = '<div class="st-row">' +
+              (u.canView ? '<span class="stt on">Доступ открыт</span>' : '<span class="stt lock">Заглушка</span>') +
+              (u.blocked ? '<span class="stt off">заблокировал бота</span>' : '') +
+              (u.hidden ? '<span class="stt off">скрыт</span>' : '') +
+            '</div>';
             return '<div class="swipe-wrap"' + attrs + '>' +
               '<div class="swipe-act">' +
                 '<button type="button" class="swipe-del" aria-label="Удалить">' + ico('trash') + '<span>Удалить</span></button>' +
@@ -1814,6 +2293,7 @@
               '<div class="row swipe-card' + (u.hidden ? ' is-hidden' : '') + (u.blocked ? ' is-blocked' : '') + '">' +
                 '<button type="button" class="av-btn' + (u.hidden ? ' is-hidden' : '') + '" data-h="' + (u.hidden ? 1 : 0) + '" aria-label="' + (u.hidden ? 'Показать в списке' : 'Скрыть из списка') + '">' +
                   av(u.ref, u.initial, 's') +
+                  (u.hidden ? '<span class="av-badge">' + ico('eyeoff') + '</span>' : '') +
                 '</button>' +
                 '<div class="nm"><b>' + esc(u.name) + '</b>' +
                   (u.username ? '<small>@' + esc(u.username) + '</small>' : '') +
@@ -1821,6 +2301,7 @@
                 '</div>' +
                 '<div class="row-acts">' +
                   '<button type="button" class="rn" aria-label="Изменить">' + ico('edit') + '</button>' +
+                  '<button type="button" class="acc' + (u.canView ? ' on' : '') + '" aria-label="' + (u.canView ? 'Закрыть доступ к странице' : 'Разрешить просмотр страницы') + '" data-a="' + (u.canView ? 1 : 0) + '">' + ico(u.canView ? 'unlock' : 'lock') + '</button>' +
                 '</div>' +
               '</div>' +
             '</div>';
@@ -1985,6 +2466,23 @@
           return;
         }
 
+        var ab = e.target.closest('.acc');
+        if (ab && me.isAdmin) {
+          if (ab.disabled) return;
+          var curA = ab.getAttribute('data-a') === '1';
+          ab.disabled = true;
+          api('/api/access', {method: 'POST', body: JSON.stringify({ref: ref, allowed: !curA})}).then(function() {
+            cache.colleagues.forEach(function(u) { if (u.ref === ref) u.canView = !curA; });
+            draw(cache.colleagues);
+            try { tg.HapticFeedback.notificationOccurred('success'); } catch(_) {}
+            toast(!curA ? 'Доступ к странице открыт' : 'Включена заглушка');
+          }).catch(function() {
+            ab.disabled = false;
+            msg('Не удалось сохранить');
+          });
+          return;
+        }
+
         if (e.target.closest('.rn') && me.isAdmin) {
           renameView(ref, item.getAttribute('data-n'), item.getAttribute('data-u'));
           return;
@@ -2012,7 +2510,7 @@
     }
 
     function renameView(ref, cur, un) {
-      sub('Данные коллеги',
+      sub('Данные контакта',
         '<div class="fgrp"><label>Имя (видят все)</label><input id="nm" maxlength="60" value="' + esc(cur) + '"></div>' +
         '<div class="fgrp"><label>Username в Telegram, без @</label><input id="un" maxlength="40" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="например ivan_petrov" value="' + esc(un) + '"></div>' +
         '<button class="btn" id="ok">Сохранить</button>' +
@@ -2038,12 +2536,20 @@
       $('rs').onclick = function() { send({name: '', username: ''}); };
     }
 
+    function isAbsenceTitle(title) {
+      return /^(Отсутствие|Больничный|Отпуск)\s*·\s*\d{2}\.\d{2}\.\d{4}$/.test(String(title || '').trim());
+    }
+
     function content(kind, my) {
       var list = $('list');
       function draw() {
         var items = cache[kind] || [];
         list.innerHTML = items.length ? items.map(function(it, i) {
-          return '<div class="item"><b><span>' + esc(it.title) + '</span>' + (me.isAdmin ? '<span class="del" data-d="' + i + '">' + ico('close') + '</span>' : '') + '</b><div class="txt">' + esc(it.text) + '</div></div>';
+          var isAbs = isAbsenceTitle(it.title);
+          return '<div class="item' + (isAbs ? ' abs-notif' : '') + '"><b>' +
+            (isAbs ? '<span class="badge abs">' + esc(it.title) + '</span>' : '<span>' + esc(it.title) + '</span>') +
+            (me.isAdmin ? '<span class="del" data-d="' + i + '">' + ico('close') + '</span>' : '') +
+            '</b><div class="txt">' + esc(it.text) + '</div></div>';
         }).join('') : '<div class="empty">Пока ничего нет.</div>';
         list.insertAdjacentHTML('beforeend', avatarSection());
         photosLoad();
@@ -2096,7 +2602,6 @@
       });
     }
 
-    // Общие настройки (карандаш на главной): текст шапки и загрузка QR
     function editHeader() {
       var h = me.header,
           bn = me.banner || {exists: false, hidden: false, url: ''},
@@ -2106,7 +2611,7 @@
         f.map(function(x) {
           return '<div class="fgrp"><label>' + x[1] + '</label><input id="f_' + x[0] + '" value="' + esc(h[x[0]]) + '"></div>';
         }).join('') +
-        '<div class="fgrp"><label>QR-код (' + (me.qr ? 'загружен' : 'не загружен') + ')</label><input type="file" id="qrf" accept="image/*"></div>' +
+        '<div class="fgrp"><label>QR-код бота (' + (me.qr ? 'загружен' : 'не загружен') + ')</label><input type="file" id="qrf" accept="image/*"></div>' +
         (me.qr ? '<button class="btn ghost" id="qrd">Удалить QR-код</button>' : '') +
         '<div class="fsep"></div>' +
         '<div class="fgrp"><label>Баннер (' + bnSt + ')</label><input type="file" id="bnf" accept="image/*"></div>' +
@@ -2186,10 +2691,14 @@
       }).catch(function() { msg('Не удалось загрузить QR-код'); });
     }
 
-    // ---- график работы (вкладка в нижней навигации) ----
+    // ---- расписание (schedule_v2) + плавный FLIP-переход в мини-окно дня ----
     // На день можно отметить «Работа» и «Занят» одновременно (кружок заливается пополам); «Отпуск» исключает остальное.
-    var calY = null, calM = null, calSel = null, DEF_HOURS = '09:00-18:00',
-        KINDS = [['work', 'Работа', 'k-work'], ['busy', 'Занят', 'k-busy'], ['vacation', 'Отпуск', 'k-vac']];
+    var calY = null, calM = null, calSel = null, calDayOpen = false, calGhostTimer = null, DEF_HOURS = '09:00-18:00',
+        KINDS = [['work', 'Работа', 'k-work'], ['busy', 'Занят', 'k-busy'], ['vacation', 'Отпуск', 'k-vac']],
+        CAL_EASE = 'cubic-bezier(0.32, 0.72, 0, 1)',
+        SHORT_WD = ['Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'],
+        SHORT_MO = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+
     function pad(n) { return (n < 10 ? '0' : '') + n; }
 
     function schedMap() {
@@ -2209,29 +2718,75 @@
       return '';
     }
 
-    function fmtDate(k) {
-      var p = k.split('-');
-      return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString('ru-RU', {weekday: 'long', day: 'numeric', month: 'long'});
+    function fmtDayParts(k) {
+      var p = k.split('-'),
+          dt = new Date(+p[0], +p[1] - 1, +p[2]);
+      return {
+        num: +p[2],
+        date: (+p[2]) + ' ' + SHORT_MO[+p[1] - 1],
+        weekday: SHORT_WD[dt.getDay()]
+      };
+    }
+
+    // Плавная FLIP-анимация от начального состояния к финальному
+    function flipAnim(el, fromTf, fromOp, dur, delay) {
+      if (!el) return;
+      el.style.transition = 'none';
+      if (fromTf) el.style.transform = fromTf;
+      if (fromOp !== null && fromOp !== undefined) el.style.opacity = String(fromOp);
+      void el.offsetWidth;
+      requestAnimationFrame(function() {
+        if (!el.isConnected) return;
+        var d = delay || 0;
+        el.style.transition = 'transform ' + dur + 'ms ' + CAL_EASE + ' ' + d + 'ms, opacity ' + dur + 'ms ' + CAL_EASE + ' ' + d + 'ms';
+        el.style.transform = 'translate3d(0,0,0) scale(1)';
+        el.style.opacity = '1';
+        setTimeout(function() {
+          if (!el.isConnected) return;
+          el.style.transition = '';
+          el.style.transform = '';
+          el.style.opacity = '';
+        }, dur + d + 60);
+      });
     }
 
     function scheduleTab(my) {
-      if (calY === null || calM === null || !calSel) {
+      calDayOpen = false;
+      if (calY === null || calM === null) {
         var d = new Date();
         calY = d.getFullYear(); calM = d.getMonth();
-        calSel = calY + '-' + pad(calM + 1) + '-' + pad(d.getDate());
       }
       var calEl = $('cal');
       calEl.onclick = function(e) {
+        var exp = e.target.closest('#cal-expand');
+        if (exp) {
+          calDayOpen = false;
+          try { tg.HapticFeedback.impactOccurred('light'); } catch(_) {}
+          var listEl = $('list');
+          if (listEl) listEl.scrollTop = 0;
+          drawCal('to-cal');
+          return;
+        }
         var m = e.target.closest('[data-m]');
         if (m) {
-          calM += Number(m.getAttribute('data-m'));
+          var step = Number(m.getAttribute('data-m'));
+          calM += step;
           if (calM < 0) { calM = 11; calY--; }
           if (calM > 11) { calM = 0; calY++; }
-          drawCal();
+          try { tg.HapticFeedback.selectionChanged(); } catch(_) {}
+          drawCal(step > 0 ? 'month-next' : 'month-prev');
           return;
         }
         var k = e.target.closest('[data-k]');
-        if (k) { calSel = k.getAttribute('data-k'); drawCal(); return; }
+        if (k) {
+          calSel = k.getAttribute('data-k');
+          calDayOpen = true;
+          try { tg.HapticFeedback.impactOccurred('light'); } catch(_) {}
+          var listEl2 = $('list');
+          if (listEl2) listEl2.scrollTop = 0;
+          drawCal('to-day');
+          return;
+        }
         var t = e.target.closest('[data-t]');
         if (t && me.isAdmin && calSel) {
           var kind = t.getAttribute('data-t'), cur = (schedMap()[calSel] || {});
@@ -2240,6 +2795,7 @@
         }
         if (e.target.closest('[data-save]') && me.isAdmin && calSel) saveNotes();
       };
+
       if (cache.schedule) drawCal();
       else {
         calEl.innerHTML = '<div class="empty">Загрузка…</div>';
@@ -2248,16 +2804,30 @@
       }
     }
 
-    function infoHtml(map) {
-      if (!calSel) return '<div class="cal-info glass"><div class="cal-note">Нажмите на день, чтобы увидеть подробности.</div></div>';
-      var m = map[calSel] || {}, h = '<div class="cal-info glass"><div class="cal-it">' + esc(fmtDate(calSel)) + '</div>';
+    function dayViewHtml(map) {
+      var m = map[calSel] || {},
+          parts = fmtDayParts(calSel),
+          h = '<div class="cal-day-wrap">';
+
+      // Мини-окно выбранного дня — нажатие плавно возвращает полный календарь
+      h += '<button type="button" class="cal-mini glass" id="cal-expand" aria-label="Вернуться к календарю">' +
+        '<div class="cal-mini-day' + dayClass(m) + '">' + parts.num + '</div>' +
+        '<div class="cal-mini-meta">' +
+          '<div class="cal-mini-date">' + esc(parts.date) + '</div>' +
+          '<div class="cal-mini-sub">' + esc(parts.weekday) + '</div>' +
+        '</div>' +
+        '<span class="cal-mini-arrow" aria-hidden="true"><svg viewBox="0 0 12 8"><path d="M1.2 1.4L6 6.6L10.8 1.4Z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg></span>' +
+      '</button>';
+
+      // Карточка статусов и заметок выбранного дня
+      h += '<div class="cal-info glass">';
       if (me.isAdmin) {
         h += '<div class="cal-chips">' + KINDS.map(function(x) {
-          return '<button class="cal-chip' + (x[0] in m ? ' sel' : '') + '" data-t="' + x[0] + '"><i class="' + x[2] + '"></i>' + x[1] + '</button>';
+          return '<button type="button" class="cal-chip' + (x[0] in m ? ' sel' : '') + '" data-t="' + x[0] + '"><i class="' + x[2] + '"></i>' + x[1] + '</button>';
         }).join('') + '</div>';
         if ('work' in m) h += '<div class="fgrp"><label>Рабочие часы, например 09:00-18:00</label><input id="wh" maxlength="13" value="' + esc(m.work || DEF_HOURS) + '"></div>';
         if ('busy' in m) h += '<div class="fgrp"><label>Чем вы заняты (увидят все)</label><input id="bt" maxlength="200" placeholder="Например: встреча, не могу ответить" value="' + esc(m.busy) + '"></div>';
-        if ('work' in m || 'busy' in m) h += '<button class="btn" data-save="1">Сохранить</button>';
+        if ('work' in m || 'busy' in m) h += '<button type="button" class="btn sm" data-save="1">Сохранить</button>';
       } else {
         var lines = [];
         if ('work' in m) lines.push(['k-work', 'На работе с ' + (m.work || DEF_HOURS)]);
@@ -2267,33 +2837,172 @@
           return '<div class="cal-line"><i class="' + l[0] + '"></i><span>' + esc(l[1]) + '</span></div>';
         }).join('') : '<div class="cal-note">Отметок нет</div>';
       }
-      return h + '</div>';
+
+      return h + '</div></div>';
     }
 
-    function drawCal() {
-      var box = $('cal');
-      if (!box) return;
-      var map = schedMap(),
-          first = new Date(calY, calM, 1),
+    function fullCalHtml(map, anim) {
+      var first = new Date(calY, calM, 1),
           off = (first.getDay() + 6) % 7,
           n = new Date(calY, calM + 1, 0).getDate(),
           t = new Date(),
           tk = t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()),
+          pre = calY + '-' + pad(calM + 1) + '-',
+          gCls = anim === 'month-next' ? ' anim-next' : (anim === 'month-prev' ? ' anim-prev' : ''),
           html = '', i;
+
       html += '<div class="cal-card glass">' +
-        '<div class="cal-h"><button class="ib" data-m="-1" aria-label="Назад">' + ico('back') + '</button>' +
+        '<div class="cal-h"><button type="button" class="ib" data-m="-1" aria-label="Назад">' + ico('back') + '</button>' +
         '<div class="cal-t">' + first.toLocaleDateString('ru-RU', {month: 'long', year: 'numeric'}) + '</div>' +
-        '<button class="ib" data-m="1" aria-label="Вперёд">' + ico('next') + '</button></div><div class="cal-g">';
+        '<button type="button" class="ib" data-m="1" aria-label="Вперёд">' + ico('next') + '</button></div>' +
+        '<div class="cal-g' + gCls + '">';
       ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].forEach(function(w) { html += '<div class="cal-w">' + w + '</div>'; });
       for (i = 0; i < off; i++) html += '<div class="cal-d e"></div>';
       for (i = 1; i <= n; i++) {
-        var key = calY + '-' + pad(calM + 1) + '-' + pad(i);
-        html += '<button class="cal-d' + dayClass(map[key]) + (key === tk ? ' today' : '') + (key === calSel ? ' sel' : '') + '" data-k="' + key + '">' + i + '</button>';
+        var key = pre + pad(i);
+        html += '<button type="button" class="cal-d' +
+          dayClass(map[key]) +
+          (key === tk ? ' today' : '') +
+          '" data-k="' + key + '">' + i + '</button>';
       }
-      html += '</div><div class="cal-leg">' + KINDS.map(function(x) {
-        return '<span><i class="' + x[2] + '"></i>' + x[1] + '</span>';
-      }).join('') + '</div></div>' + infoHtml(map);
-      box.innerHTML = html;
+      html += '</div></div>';
+      return html;
+    }
+
+    function drawCal(anim) {
+      var box = $('cal');
+      if (!box) return;
+      clearTimeout(calGhostTimer);
+
+      var map = schedMap();
+      var nextHtml = (calDayOpen && calSel)
+        ? dayViewHtml(map)
+        : fullCalHtml(map, anim);
+
+      if (anim === 'to-day') {
+        var prevCard = box.querySelector('.cal-card:not(.cal-leaving)');
+        if (prevCard) {
+          var cardRect = prevCard.getBoundingClientRect(),
+              srcDay = prevCard.querySelector('.cal-d[data-k="' + calSel + '"]'),
+              dayRect = srcDay ? srcDay.getBoundingClientRect() : null,
+              ghost = prevCard.cloneNode(true);
+
+          ghost.removeAttribute('id');
+          [].forEach.call(ghost.querySelectorAll('[id]'), function(n) { n.removeAttribute('id'); });
+          ghost.classList.add('cal-leaving');
+          if (dayRect) {
+            var ox = (dayRect.left + dayRect.width / 2) - cardRect.left,
+                oy = (dayRect.top + dayRect.height / 2) - cardRect.top;
+            ghost.style.transformOrigin = ox.toFixed(1) + 'px ' + oy.toFixed(1) + 'px';
+            var gDay = ghost.querySelector('.cal-d[data-k="' + calSel + '"]');
+            if (gDay) gDay.style.opacity = '0';
+          }
+
+          box.innerHTML = nextHtml;
+          box.appendChild(ghost);
+
+          var mini = box.querySelector('.cal-mini'),
+              miniDay = box.querySelector('.cal-mini-day'),
+              info = box.querySelector('.cal-info');
+
+          // Уходящий календарь плавно сжимается в точку выбранного дня
+          void ghost.offsetWidth;
+          requestAnimationFrame(function() {
+            if (!ghost.isConnected) return;
+            ghost.style.transition = 'transform 520ms ' + CAL_EASE + ', opacity 440ms ' + CAL_EASE;
+            ghost.style.transform = 'scale(0.92, 0.52) translate3d(0,-10px,0)';
+            ghost.style.opacity = '0';
+          });
+
+          // Мини-окно плавно проявляется от левого края
+          flipAnim(mini, 'scale(0.84)', 0, 560, 20);
+
+          // Кружок числа перелетает прямо из выбранной ячейки календаря в мини-окно
+          if (dayRect && miniDay) {
+            var mRect = miniDay.getBoundingClientRect(),
+                dx = (dayRect.left + dayRect.width / 2) - (mRect.left + mRect.width / 2),
+                dy = (dayRect.top + dayRect.height / 2) - (mRect.top + mRect.height / 2),
+                sc = dayRect.width / Math.max(1, mRect.width);
+            flipAnim(miniDay, 'translate3d(' + dx.toFixed(1) + 'px,' + dy.toFixed(1) + 'px,0) scale(' + sc.toFixed(3) + ')', 1, 580, 0);
+          }
+
+          // Карточка дня плавно зумится от левого края и растягивается до правого
+          flipAnim(info, 'scale(0.42, 0.86)', 0, 600, 60);
+
+          calGhostTimer = setTimeout(function() {
+            if (ghost.parentNode) ghost.parentNode.removeChild(ghost);
+          }, 620);
+          return;
+        }
+      }
+
+      if (anim === 'to-cal') {
+        var prevWrap = box.querySelector('.cal-day-wrap:not(.cal-leaving)');
+        if (prevWrap) {
+          var prevMiniDay = prevWrap.querySelector('.cal-mini-day'),
+              miniDayRect = prevMiniDay ? prevMiniDay.getBoundingClientRect() : null,
+              ghostW = prevWrap.cloneNode(true);
+
+          ghostW.removeAttribute('id');
+          [].forEach.call(ghostW.querySelectorAll('[id]'), function(n) { n.removeAttribute('id'); });
+          ghostW.classList.add('cal-leaving');
+          var gMiniDay = ghostW.querySelector('.cal-mini-day');
+          if (gMiniDay) gMiniDay.style.opacity = '0';
+
+          box.innerHTML = nextHtml;
+          box.appendChild(ghostW);
+
+          var newCard = box.querySelector('.cal-card'),
+              targetDay = (newCard && calSel) ? newCard.querySelector('.cal-d[data-k="' + calSel + '"]') : null,
+              gMini = ghostW.querySelector('.cal-mini'),
+              gInfo = ghostW.querySelector('.cal-info');
+
+          // Уходящая карточка дня плавно сворачивается к левому краю
+          void ghostW.offsetWidth;
+          requestAnimationFrame(function() {
+            if (!ghostW.isConnected) return;
+            if (gInfo) {
+              gInfo.style.transition = 'transform 460ms ' + CAL_EASE + ', opacity 360ms ' + CAL_EASE;
+              gInfo.style.transform = 'scale(0.42, 0.86)';
+              gInfo.style.opacity = '0';
+            }
+            if (gMini) {
+              gMini.style.transition = 'transform 460ms ' + CAL_EASE + ', opacity 380ms ' + CAL_EASE;
+              gMini.style.transform = 'scale(0.84)';
+              gMini.style.opacity = '0';
+            }
+          });
+
+          // Полный календарь плавно разворачивается обратно
+          if (newCard) {
+            if (targetDay) {
+              var ncRect = newCard.getBoundingClientRect(),
+                  tdRect = targetDay.getBoundingClientRect();
+              newCard.style.transformOrigin = ((tdRect.left + tdRect.width / 2) - ncRect.left).toFixed(1) + 'px ' +
+                Math.min(90, Math.max(0, (tdRect.top + tdRect.height / 2) - ncRect.top)).toFixed(1) + 'px';
+            } else {
+              newCard.style.transformOrigin = '50% 0%';
+            }
+            flipAnim(newCard, 'scale(0.94, 0.70) translate3d(0,-10px,0)', 0, 580, 30);
+          }
+
+          // Кружок выбранного дня плавно возвращается из мини-окна в свою ячейку календаря
+          if (miniDayRect && targetDay) {
+            var tRect = targetDay.getBoundingClientRect(),
+                dx2 = (miniDayRect.left + miniDayRect.width / 2) - (tRect.left + tRect.width / 2),
+                dy2 = (miniDayRect.top + miniDayRect.height / 2) - (tRect.top + tRect.height / 2),
+                sc2 = miniDayRect.width / Math.max(1, tRect.width);
+            flipAnim(targetDay, 'translate3d(' + dx2.toFixed(1) + 'px,' + dy2.toFixed(1) + 'px,0) scale(' + sc2.toFixed(3) + ')', 1, 600, 0);
+          }
+
+          calGhostTimer = setTimeout(function() {
+            if (ghostW.parentNode) ghostW.parentNode.removeChild(ghostW);
+          }, 620);
+          return;
+        }
+      }
+
+      box.innerHTML = nextHtml;
     }
 
     function schedErr(e) {
@@ -2366,7 +3075,6 @@
         var q = d.items.slice(), made = 0;
         (function next() {
           var it = q.shift();
-          // журнал уже пришёл в /api/bootstrap: перезапрашиваем его, только если что-то обработали
           if (!it) { if (made) getData('avlog', true).then(function() { if (tab === 'notifications') showTab(); }, function() {}); return; }
           circlePng(it).then(function(png) {
             return j('/api/avatars/emoji', {method: 'POST', body: JSON.stringify({ref: it.ref, png: png})});
@@ -2413,24 +3121,27 @@
       var saved = null;
       try { saved = JSON.parse(localStorage.getItem('me:' + API_BASE)); } catch(e) {}
 
-      // Шапка рисуется сразу (из памяти); перерисовываем, только если она изменилась
       function start(d) {
         var changed = !me || JSON.stringify(me) !== JSON.stringify(d);
         me = d;
+        if (d && d.bot) document.title = d.bot;
         try { localStorage.setItem('me:' + API_BASE, JSON.stringify(d)); } catch(e) {}
-        if (changed) shell();
+        if (changed) {
+          if (isLocked(d)) lockedView();
+          else shell();
+        }
       }
 
-      // Фото коллег и очередь аватарок — когда данные уже на экране
       function warm() {
+        if (isLocked(me)) return;
         (cache.colleagues || []).forEach(function(u) { photoLoad(u.ref); });
         avatarJob();
       }
 
-      // Запасной путь, если воркер ещё без /api/bootstrap: прежние отдельные запросы
       function legacy() {
         return j('/api/me').then(function(d) {
           start(d);
+          if (isLocked(d)) return;
           quiet('colleagues').then(function(items) { (items || []).forEach(function(u) { photoLoad(u.ref); }); });
           quiet('notifications');
           quiet('schedule');
@@ -2439,7 +3150,6 @@
         });
       }
 
-      // Данные всех вкладок кладём в кэш до отрисовки; вкладки, открытые раньше, ждут этот запрос
       var go = j('/api/bootstrap').then(function(d) {
         boot = null;
         cache.colleagues = d.colleagues || [];
@@ -2450,8 +3160,9 @@
       }, function(e) { boot = null; throw e; });
       boot = go;
 
-      if (saved && saved.header) start(saved);
-      else app.innerHTML = '<div style="padding:18px"><div class="empty">Загрузка…</div></div>';
+      if (saved && saved.isAdmin && saved.header) start(saved);
+      else if (saved && saved.canView === false) start(saved);
+      else app.innerHTML = '<div class="boot-loader" aria-label="Загрузка"><div class="spinner"></div></div>';
 
       go.then(function(d) { start(d.me); warm(); })
         .catch(function(e) {
