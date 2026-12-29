@@ -1,23 +1,13 @@
 // Cloudflare Worker: бот обратной связи (замена Livegram) + интеграция ВКонтакте (Callback API)
 // D1-привязка: BD. Секреты: BOT_TOKEN, GROUP_ID, WEBHOOK_SECRET.
-// Для ВК: VK_TOKEN (ключ доступа сообщества), VK_CONFIRM (строка подтверждения), VK_SECRET (секретный ключ Callback API).
-// Необязательные переменные: WELCOME, AUTOREPLY, TZ_OFFSET (часы от UTC, по умолчанию 3 = Москва).
-// Для рассылок нужен Cron Trigger "* * * * *".
+// Для ВК: VK_TOKEN (ключ доступа сообщества: сообщения + фото + документы), VK_CONFIRM (строка подтверждения), VK_SECRET (опционально).
+// Необязательные переменные: WELCOME, AUTOREPLY, TZ_OFFSET (часы от UTC, по умолчанию 3 = Москва),
+//   NOTICE_TTL_SEC (секунды жизни уведомлений в General, по умолчанию 6),
+//   NOTICE_LONG_TTL_SEC (секунды жизни ответа на /app в General, по умолчанию 20).
+// Для рассылок и дочистки временных сообщений нужен Cron Trigger "* * * * *".
 // Mini App теперь лежит на GitHub Pages (файл index.html). Воркер отдаёт только API.
 // Переменная APP_URL: адрес Mini App (по умолчанию https://itsalexoncc-cell.github.io/support-bot/).
 // Доп. секрет: ADMIN_USER_ID (Telegram ID владельца; несколько аккаунтов: через запятую).
-// GENERAL: сообщения бота в General временные. Уведомления исчезают через NOTICE_TTL_SEC секунд (по умолчанию 6),
-//   ответ на /app с кнопкой через NOTICE_LONG_TTL_SEC (по умолчанию 20). Команды /ban, /unban, /app, введённые в General,
-//   бот тоже убирает вместе с ответом. Все временные сообщения записываются в таблицу temp_msgs: если воркер остановят
-//   раньше времени, их дочищает cron (раз в минуту) или следующее уведомление. Что пишете вы и коллеги в General, бот не трогает.
-//
-// УДАЛЕНИЕ СООБЩЕНИЙ: админ отвечает командой /del на сообщение в топике клиента.
-//   сообщение клиента: удаляется у клиента, в топике заменяется на «🗑 Сообщение удалено»;
-//                      если Telegram не даёт его править (пересылка, медиа): удаляется из топика, а «🗑 Сообщение удалено» на несколько секунд приходит в General;
-//   своё сообщение:    удаляется у клиента, затем в топике.
-//   не получилось (старше 48 часов и т.п.): в General приходит ответ на это сообщение, через несколько секунд он удаляется.
-// ПРАВКИ: если вы правите своё сообщение, а связи с копией у клиента уже нет (старше 3 суток), в General так же приходит
-//   предупреждение на несколько секунд.
 //
 // АНОНИМНОСТЬ ВЛАДЕЛЬЦА:
 //   клиент -> группа: forwardMessage (в группе видна плашка «Переслано от <клиент>»);
@@ -26,6 +16,7 @@
 //
 // ИНТЕГРАЦИЯ ВК:
 //   Endpoint для Callback API: https://<ваш-воркер>.workers.dev/vk
+//   Диагностика ВК: https://<ваш-воркер>.workers.dev/vk-debug
 //   Права ключа VK_TOKEN: сообщения + фотографии + документы (для пересылки медиа в обе стороны).
 //   Один топик на человека: привязка через команду /linkvk <vk_id> внутри топика клиента.
 //   Маршрутизация ответа из топика: автоматически в последний активный канал (ТГ или ВК),
@@ -34,6 +25,8 @@
 const BATCH = 45; // сообщений рассылки за один запуск (лимит подзапросов на free-плане: 50)
 const AUTOREPLY_EVERY = 6 * 3600; // автоответ одному клиенту не чаще раза в 6 часов
 const DEFAULT_APP_URL = 'https://itsalexoncc-cell.github.io/support-bot/';
+const GENERAL_THREAD_ID = 1; // топик General в форуме
+const TOPIC_UNPIN_MARKUP = { inline_keyboard: [[{ text: '📌 Открепить', callback_data: 'topic_unpin' }]] };
 const VK_API_VER = '5.199';
 
 const appUrl = (env) => env.APP_URL || DEFAULT_APP_URL;
@@ -47,12 +40,29 @@ const corsHeaders = (env) => ({
   'Vary': 'Origin',
 });
 
-const tg = (env, method, body) =>
-  fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-  }).then((r) => r.json());
+const stripTgEmoji = (s) =>
+  typeof s === 'string' ? s.replace(/<tg-emoji[^>]*>([\s\S]*?)<\/tg-emoji>/gi, '$1') : s;
+
+const tg = async (env, method, body) => {
+  const send = (payload) =>
+    fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then((r) => r.json());
+  const r = await send(body);
+  if (
+    !r.ok &&
+    /emoji|entity|document_invalid/i.test(r.description || '') &&
+    (/<tg-emoji/i.test(body?.text || '') || /<tg-emoji/i.test(body?.caption || ''))
+  ) {
+    const clean = { ...body };
+    if (clean.text) clean.text = stripTgEmoji(clean.text);
+    if (clean.caption) clean.caption = stripTgEmoji(clean.caption);
+    return send(clean);
+  }
+  return r;
+};
 
 const vkApi = async (env, method, params = {}) => {
   const form = new URLSearchParams();
@@ -71,6 +81,10 @@ const vkApi = async (env, method, params = {}) => {
 
 const esc = (s = '') => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const now = () => Math.floor(Date.now() / 1000);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Сколько секунд живёт временное сообщение (long: ответ с кнопкой, которую нужно успеть нажать)
+const noticeSec = (env, long = false) =>
+  Math.max(0, Number(long ? env.NOTICE_LONG_TTL_SEC ?? 20 : env.NOTICE_TTL_SEC ?? 6));
 
 export default {
   async fetch(req, env, ctx) {
@@ -89,7 +103,7 @@ export default {
       try { lastAtt = lastAttRaw ? JSON.parse(lastAttRaw) : null; } catch { lastAtt = lastAttRaw; }
       return new Response(JSON.stringify({
         ok: true,
-        confirm_will_return: confirmCode,
+        confirm_will_return: confirmCode || null,
         vk_confirm_env_set: !!env.VK_CONFIRM,
         vk_token_set: !!env.VK_TOKEN,
         vk_secret_set: !!env.VK_SECRET,
@@ -105,7 +119,7 @@ export default {
     const isVkPath = url.pathname === '/vk' || url.pathname === '/vk/';
     if (isVkPath) {
       if (req.method === 'GET' || req.method === 'HEAD') {
-        return new Response(getVkConfirmCode(env), {
+        return new Response(getVkConfirmCode(env) || 'ok', {
           status: 200,
           headers: { 'Content-Type': 'text/plain; charset=utf-8' },
         });
@@ -127,9 +141,9 @@ export default {
       const cmds = await tg(env, 'setMyCommands', {
         scope: { type: 'chat', chat_id: Number(env.GROUP_ID) },
         commands: [
+          { command: 'del', description: 'Удалить сообщение (ответом на него)' },
           { command: 'ban', description: 'Заблокировать клиента' },
           { command: 'unban', description: 'Разблокировать клиента' },
-          { command: 'del', description: 'Удалить сообщение (ответом на него)' },
           { command: 'linkvk', description: 'Привязать VK ID к этому топику' },
           { command: 'vk', description: 'Отправить или переключить канал на ВК' },
           { command: 'tg', description: 'Отправить или переключить канал на Telegram' },
@@ -141,12 +155,13 @@ export default {
       });
       const schema = await ensureSchema(env);
       const me = await tg(env, 'getMe', {});
+      const vkEmoji = await ensureVkEmoji(env);
       if (url.searchParams.has('json')) {
-        return new Response(JSON.stringify({ set, cmdsDm, cmds, menu, schema, me }, null, 2), {
+        return new Response(JSON.stringify({ set, cmdsDm, cmds, menu, schema, me, vkEmoji }, null, 2), {
           headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
         });
       }
-      return new Response(setupPage({ origin: url.origin, set, cmdsDm, cmds, menu, schema, me }), {
+      return new Response(setupPage({ origin: url.origin, set, cmdsDm, cmds, menu, schema, me, vkEmoji }), {
         headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
       });
     }
@@ -177,9 +192,9 @@ export default {
     return new Response('ok');
   },
 
-  // Cron: порционная отправка рассылок
+  // Cron: дочистка временных сообщений и порционная отправка рассылок
   async scheduled(event, env, ctx) {
-    ctx.waitUntil(sweepTemp(env)); // дочищает временные сообщения, которые не успели удалиться
+    ctx.waitUntil(sweepTemp(env));
     ctx.waitUntil(tickBroadcast(env).catch((e) => console.error('broadcast error', e)));
   },
 };
@@ -192,6 +207,7 @@ async function handle(update, env) {
   if (!m) return;
   if (m.chat.type === 'private') return fromUser(m, env);
   if (String(m.chat.id) === String(env.GROUP_ID)) return fromGroup(m, env);
+  if (m.chat.type === 'group' || m.chat.type === 'supergroup') return fromExtGroup(m, env);
 }
 
 // ---------- ВКонтакте: подтверждение, диагностика и входящие сообщения ----------
@@ -230,9 +246,9 @@ async function handleVkPost(req, path, env, ctx, fallbackMode = false) {
 
   if (body.type === 'confirmation') {
     const code = getVkConfirmCode(env);
-    ctx.waitUntil(logHit(200, code));
-    return new Response(code, {
-      status: 200,
+    ctx.waitUntil(logHit(code ? 200 : 500, code || 'VK_CONFIRM_NOT_SET'));
+    return new Response(code || 'VK_CONFIRM is not set in Worker variables', {
+      status: code ? 200 : 500,
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },
     });
   }
@@ -255,6 +271,7 @@ function ensureVkCols(env) {
   vkColsReady ||= Promise.all([
     env.BD.prepare('ALTER TABLE users ADD COLUMN vk_user_id INTEGER').run().catch(() => {}),
     env.BD.prepare("ALTER TABLE users ADD COLUMN last_channel TEXT DEFAULT 'tg'").run().catch(() => {}),
+    env.BD.prepare("ALTER TABLE users ADD COLUMN last_sender TEXT DEFAULT 'admin'").run().catch(() => {}),
     env.BD.prepare('CREATE INDEX IF NOT EXISTS idx_users_vk ON users(vk_user_id)').run().catch(() => {}),
   ]);
   return vkColsReady;
@@ -314,16 +331,101 @@ const MAX_TG_FILE_BYTES = 20 * 1024 * 1024; // лимит getFile у Telegram Bo
 const MAX_VK_MEDIA_ITEMS = 10; // защита от лимита подзапросов Cloudflare Workers
 const VK_SIZE_ORDER = ['s', 'm', 'o', 'p', 'q', 'r', 'x', 'y', 'z', 'w'];
 
-async function tgUpload(env, method, fields, fileField, blob, filename) {
-  const fd = new FormData();
-  for (const [k, v] of Object.entries(fields)) {
-    if (v !== undefined && v !== null) fd.append(k, String(v));
+// Встроенная иконка логотипа VK (PNG 100x100) для кастомного эмодзи вместо синего кружка 🔵
+const VK_ICON_PNG_B64 = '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';
+
+let vkEmojiIdCache = null;
+
+async function ensureVkEmoji(env) {
+  const envId = String(env.VK_EMOJI_ID || '').trim();
+  if (/^\d+$/.test(envId)) {
+    vkEmojiIdCache = envId;
+    return { ok: true, emoji_id: envId };
   }
-  fd.append(fileField, blob, filename);
-  return fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
-    method: 'POST',
-    body: fd,
-  }).then((r) => r.json());
+  if (vkEmojiIdCache) return { ok: true, emoji_id: vkEmojiIdCache };
+
+  const saved = await getSetting(env, 'vk_emoji_id').catch(() => null);
+  if (saved && /^\d+$/.test(saved)) {
+    vkEmojiIdCache = saved;
+    return { ok: true, emoji_id: saved };
+  }
+
+  const owner = adminIds(env)[0];
+  if (!owner) return { ok: false, description: 'ADMIN_USER_ID не задан' };
+  const uname = await botUsername(env);
+  if (!uname) return { ok: false, description: 'не удалось получить username бота' };
+
+  const name = `vklogo_by_${uname}`;
+  const existing = await tg(env, 'getStickerSet', { name }).catch(() => null);
+  const existingId = existing?.ok ? existing.result?.stickers?.[0]?.custom_emoji_id : null;
+  if (existingId) {
+    vkEmojiIdCache = String(existingId);
+    await setSetting(env, 'vk_emoji_id', vkEmojiIdCache).catch(() => {});
+    return { ok: true, emoji_id: vkEmojiIdCache };
+  }
+
+  const bytes = Uint8Array.from(atob(VK_ICON_PNG_B64), (c) => c.charCodeAt(0));
+  const input = JSON.stringify({ sticker: 'attach://f1', format: 'static', emoji_list: ['🔵'] });
+  const created = await tgForm(env, 'createNewStickerSet', {
+    user_id: owner,
+    name,
+    title: 'VK Logo',
+    sticker_type: 'custom_emoji',
+    stickers: '[' + input + ']',
+  }, bytes);
+
+  if (!created?.ok && !/already occupied/i.test(created?.description || '')) {
+    return { ok: false, description: created?.description || 'не удалось создать эмодзи ВК' };
+  }
+
+  const set = await tg(env, 'getStickerSet', { name });
+  const id = set?.ok ? set.result?.stickers?.[0]?.custom_emoji_id : null;
+  if (!id) return { ok: false, description: set?.description || 'нет custom_emoji_id' };
+
+  vkEmojiIdCache = String(id);
+  await setSetting(env, 'vk_emoji_id', vkEmojiIdCache).catch(() => {});
+  return { ok: true, emoji_id: vkEmojiIdCache };
+}
+
+async function getVkBadge(env) {
+  const res = await ensureVkEmoji(env).catch(() => null);
+  if (res?.ok && res.emoji_id) {
+    return `<tg-emoji emoji-id="${res.emoji_id}">🔵</tg-emoji>`;
+  }
+  return '🔵';
+}
+
+async function getVkHeader(env) {
+  return getVkBadge(env);
+}
+
+function joinVkHeader(header, body) {
+  if (!header) return body || '';
+  if (!body) return header;
+  return body.startsWith('<blockquote') ? `${header}\n${body}` : `${header} ${body}`;
+}
+
+async function tgUpload(env, method, fields, fileField, blob, filename) {
+  const send = (f) => {
+    const fd = new FormData();
+    for (const [k, v] of Object.entries(f)) {
+      if (v !== undefined && v !== null) fd.append(k, String(v));
+    }
+    fd.append(fileField, blob, filename);
+    return fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+      method: 'POST',
+      body: fd,
+    }).then((r) => r.json());
+  };
+  const r = await send(fields);
+  if (
+    !r.ok &&
+    /emoji|entity|document_invalid/i.test(r.description || '') &&
+    /<tg-emoji/i.test(fields?.caption || '')
+  ) {
+    return send({ ...fields, caption: stripTgEmoji(fields.caption) });
+  }
+  return r;
 }
 
 const VK_BROWSER_HEADERS = {
@@ -890,8 +992,8 @@ function vkBlockedNoticeText(blockedKind, standalone) {
   return '🚫 Видеокружок из этого сообщения отклонён — собеседнику отправлено предупреждение.';
 }
 
-async function deliverVkToTopic(env, topicId, msg) {
-  const header = '🔵 <b>[ВК]</b>';
+async function deliverVkToTopic(env, topicId, msg, showHeader = true) {
+  const header = showHeader ? await getVkHeader(env) : '';
   const textHtml = buildVkContextHtml(msg);
   const rawAttachments = Array.isArray(msg.attachments) ? msg.attachments.slice(0, MAX_VK_MEDIA_ITEMS) : [];
 
@@ -900,7 +1002,8 @@ async function deliverVkToTopic(env, topicId, msg) {
 
   // Если прислали только видео/видеокружок (без текста и других вложений) — тихое уведомление с кнопкой «Скрыть» (удаляется по кнопке или при вашем ответе)
   if (blockedKind && !otherAttachments.length && !textHtml) {
-    const r = await sendTopicNotice(env, topicId, `${header}\n${vkBlockedNoticeText(blockedKind, true)}`);
+    const noticeText = joinVkHeader(header, vkBlockedNoticeText(blockedKind, true));
+    const r = await sendTopicNotice(env, topicId, noticeText);
     if (!r.ok && /thread not found/i.test(r.description || '')) {
       return { ok: false, threadNotFound: true, blockedKind, debugTrace: null };
     }
@@ -915,7 +1018,7 @@ async function deliverVkToTopic(env, topicId, msg) {
       message_thread_id: topicId,
       parse_mode: 'HTML',
       disable_web_page_preview: true,
-      text: `${header}\n${body}`,
+      text: joinVkHeader(header, body),
     });
     if (!r.ok && /thread not found/i.test(r.description || '')) {
       return { ok: false, threadNotFound: true, blockedKind, debugTrace: null };
@@ -932,8 +1035,8 @@ async function deliverVkToTopic(env, topicId, msg) {
   }
 
   const trace = blockedKind ? [{ type: blockedKind, action: 'blocked_and_warned' }] : [];
-  const captionCandidate = textHtml ? `${header}\n${textHtml}` : header;
-  let headerSent = false;
+  const captionCandidate = joinVkHeader(header, textHtml);
+  let headerSent = !captionCandidate;
 
   if (captionCandidate.length > 900) {
     const rText = await tg(env, 'sendMessage', {
@@ -965,15 +1068,16 @@ async function deliverVkToTopic(env, topicId, msg) {
   }
 
   if (fallbackLines.length || !headerSent) {
-    const extraParts = [];
-    if (!headerSent) extraParts.push(captionCandidate);
-    if (fallbackLines.length) extraParts.push(fallbackLines.join('\n'));
+    const fbText = fallbackLines.join('\n');
+    const finalText = !headerSent
+      ? (textHtml ? (fbText ? `${captionCandidate}\n${fbText}` : captionCandidate) : joinVkHeader(header, fbText))
+      : fbText;
     const r = await tg(env, 'sendMessage', {
       chat_id: env.GROUP_ID,
       message_thread_id: topicId,
       parse_mode: 'HTML',
       disable_web_page_preview: true,
-      text: extraParts.join('\n'),
+      text: finalText,
     });
     if (!r.ok && /thread not found/i.test(r.description || '')) {
       return { ok: false, threadNotFound: true, blockedKind, debugTrace: null };
@@ -1051,12 +1155,15 @@ async function uploadVkDoc(env, peerId, docType, buf, filename, mime = 'applicat
 }
 
 async function uploadTgMediaToVk(env, m, peerId) {
-  // 1. Фото
+  // 1. Фото (если ВК отклонил из-за нестандартных пропорций/размера, например узкий скриншот — отправляем документом)
   if (m.photo?.length) {
     const ph = m.photo[m.photo.length - 1];
     const dl = await downloadTgFile(env, ph.file_id, ph.file_size);
     if (!dl.ok) return dl;
-    return uploadVkPhoto(env, peerId, dl.buf, 'photo.jpg', 'image/jpeg');
+    const res = await uploadVkPhoto(env, peerId, dl.buf, 'photo.jpg', 'image/jpeg');
+    if (res.ok) return res;
+    const asDoc = await uploadVkDoc(env, peerId, 'doc', dl.buf, 'photo.jpg', 'image/jpeg');
+    return asDoc.ok ? asDoc : res;
   }
 
   // 2. Голосовое -> настоящее голосовое сообщение ВК (audio_message)
@@ -1127,31 +1234,44 @@ async function uploadTgMediaToVk(env, m, peerId) {
   return { ok: true, attachment: null };
 }
 
-async function createVkTopic(vkId, profile, env) {
+async function createVkTopic(vkId, profile, env, initialSender = 'admin') {
   const fullName = [profile.first_name, profile.last_name].filter(Boolean).join(' ') || `VK ${vkId}`;
-  const title = `${fullName} [ВК]`.slice(0, 128);
+  const title = fullName.slice(0, 128);
 
-  const res = await tg(env, 'createForumTopic', { chat_id: env.GROUP_ID, name: title });
+  const vkEmoji = await ensureVkEmoji(env).catch(() => null);
+  const topicReq = {
+    chat_id: env.GROUP_ID,
+    name: title,
+    ...(vkEmoji?.ok && vkEmoji.emoji_id ? { icon_custom_emoji_id: vkEmoji.emoji_id } : {}),
+  };
+  let res = await tg(env, 'createForumTopic', topicReq);
+  if (!res.ok && topicReq.icon_custom_emoji_id) {
+    res = await tg(env, 'createForumTopic', { chat_id: env.GROUP_ID, name: title });
+  }
   if (!res.ok) throw new Error('createForumTopic vk: ' + res.description);
   const topicId = res.result.message_thread_id;
   const syntheticUserId = -Math.abs(Number(vkId));
 
+  await ensureVkCols(env);
   await env.BD.prepare(
-    `INSERT INTO users (user_id, topic_id, name, first_name, last_name, vk_user_id, last_channel)
-     VALUES (?, ?, ?, ?, ?, ?, 'vk')
+    `INSERT INTO users (user_id, topic_id, name, first_name, last_name, vk_user_id, last_channel, last_sender)
+     VALUES (?, ?, ?, ?, ?, ?, 'vk', ?)
      ON CONFLICT(user_id) DO UPDATE SET
        topic_id = excluded.topic_id,
        name = excluded.name,
        vk_user_id = excluded.vk_user_id,
-       last_channel = 'vk'`
-  ).bind(syntheticUserId, topicId, title, profile.first_name || null, profile.last_name || null, vkId).run();
+       last_channel = 'vk',
+       last_sender = excluded.last_sender`
+  ).bind(syntheticUserId, topicId, title, profile.first_name || null, profile.last_name || null, vkId, initialSender).run();
 
+  const vkBadge = await getVkBadge(env);
   await tg(env, 'sendMessage', {
     chat_id: env.GROUP_ID,
     message_thread_id: topicId,
     parse_mode: 'HTML',
+    reply_markup: TOPIC_UNPIN_MARKUP,
     text:
-      `🔵 <b>ВКонтакте:</b> <a href="https://vk.com/id${vkId}">${esc(fullName)}</a>\n` +
+      `${vkBadge} <b>ВКонтакте:</b> <a href="https://vk.com/id${vkId}">${esc(fullName)}</a>\n` +
       `VK ID: <code>${vkId}</code>\n\n` +
       `<i>Ответ из этого топика уйдёт в ВК (переключить канал: /vk или /tg).</i>\n` +
       `<i>Чтобы объединить с топиком в Telegram, выполните там:</i> <code>/linkvk ${vkId}</code>`,
@@ -1171,7 +1291,7 @@ async function handleVkEvent(body, env) {
   const syntheticId = -Math.abs(vkId);
   const findUser = () =>
     env.BD.prepare(
-      'SELECT user_id, topic_id, banned FROM users WHERE vk_user_id = ? OR user_id = ? ORDER BY user_id DESC LIMIT 1'
+      'SELECT user_id, topic_id, banned, last_sender FROM users WHERE vk_user_id = ? OR user_id = ? ORDER BY user_id DESC LIMIT 1'
     ).bind(vkId, syntheticId).first();
 
   let u;
@@ -1187,6 +1307,8 @@ async function handleVkEvent(body, env) {
   // Запускаем предупреждение в ВК сразу после проверки бана — параллельно с Telegram и базой
   const rawAttachments = Array.isArray(msg.attachments) ? msg.attachments.slice(0, MAX_VK_MEDIA_ITEMS) : [];
   const blockedKind = getVkBlockedKind(rawAttachments);
+  const otherAttachments = rawAttachments.filter((a) => !isVkBlockedVideo(a));
+  const hasRealContent = !!(buildVkContextHtml(msg) || otherAttachments.length);
   const vkWarnPromise = (blockedKind && env.VK_TOKEN)
     ? vkApi(env, 'messages.send', {
         peer_id: Number(msg.peer_id || vkId),
@@ -1198,26 +1320,30 @@ async function handleVkEvent(body, env) {
   let topicId = u?.topic_id;
   let internalUserId = u?.user_id;
   let fetchedProfile = null;
+  const prevSender = u?.last_sender || 'admin';
+  const needHeader = !topicId || prevSender !== 'vk';
+  const nextSender = hasRealContent ? 'vk' : prevSender;
   let dbUpdatePromise = Promise.resolve();
 
   if (!topicId) {
     fetchedProfile = await getVkUserProfile(env, vkId);
-    const created = await createVkTopic(vkId, fetchedProfile, env);
+    const created = await createVkTopic(vkId, fetchedProfile, env, nextSender);
     topicId = created.topic_id;
     internalUserId = created.user_id;
   } else {
-    dbUpdatePromise = env.BD.prepare(
-      "UPDATE users SET vk_user_id = ?, last_channel = 'vk', last_msg_at = ? WHERE user_id = ?"
-    ).bind(vkId, now(), internalUserId).run().catch(() => {});
+    // Фиксируем last_sender заранее, чтобы при серии сообщений подряд иконка VK была только у первого
+    await env.BD.prepare(
+      "UPDATE users SET vk_user_id = ?, last_channel = 'vk', last_sender = ?, last_msg_at = ? WHERE user_id = ?"
+    ).bind(vkId, nextSender, now(), internalUserId).run().catch(() => {});
   }
 
-  let res = await deliverVkToTopic(env, topicId, msg);
+  let res = await deliverVkToTopic(env, topicId, msg, needHeader);
   if (res.threadNotFound) {
     fetchedProfile = await getVkUserProfile(env, vkId);
-    const created = await createVkTopic(vkId, fetchedProfile, env);
+    const created = await createVkTopic(vkId, fetchedProfile, env, nextSender);
     topicId = created.topic_id;
     internalUserId = created.user_id;
-    res = await deliverVkToTopic(env, topicId, msg);
+    res = await deliverVkToTopic(env, topicId, msg, true);
   }
 
   const tailTasks = [vkWarnPromise, dbUpdatePromise];
@@ -1255,11 +1381,73 @@ async function isWorkTime(env) {
   return a <= b ? h >= a && h < b : h >= a || h < b;
 }
 
+// ---------- временные сообщения и уведомления в General ----------
+// Временные сообщения записываются в базу: если воркер остановят до удаления, их дочистит cron или следующее уведомление
+let tempReady;
+const ensureTemp = (env) =>
+  (tempReady ||= env.BD.prepare(
+    'CREATE TABLE IF NOT EXISTS temp_msgs (chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, delete_at INTEGER NOT NULL, PRIMARY KEY (chat_id, message_id))'
+  ).run().catch(() => {}));
+
+// Удаляет временные сообщения, которые не успели удалиться сами (запас в 30 секунд, чтобы не задеть живые)
+async function sweepTemp(env, limit = 5) {
+  try {
+    await ensureTemp(env);
+    const { results } = await env.BD.prepare('SELECT chat_id, message_id FROM temp_msgs WHERE delete_at < ? LIMIT ?')
+      .bind(now(), limit).all();
+    for (const t of results || []) {
+      const d = await tg(env, 'deleteMessage', { chat_id: t.chat_id, message_id: t.message_id });
+      if (d.error_code === 429) break; // Telegram просит подождать, повторим в следующий раз
+      await env.BD.prepare('DELETE FROM temp_msgs WHERE chat_id = ? AND message_id = ?').bind(t.chat_id, t.message_id).run();
+    }
+  } catch (e) {
+    console.error('sweep error', e);
+  }
+}
+
+// Отправляет временное сообщение и через несколько секунд удаляет его
+async function flash(env, params, seconds = noticeSec(env)) {
+  try {
+    await sweepTemp(env);
+    const r = await tg(env, 'sendMessage', params);
+    if (!r.ok) return r;
+    const chat = String(params.chat_id);
+    const id = r.result.message_id;
+    await env.BD.prepare('INSERT OR REPLACE INTO temp_msgs (chat_id, message_id, delete_at) VALUES (?, ?, ?)')
+      .bind(chat, id, now() + Math.ceil(seconds) + 30).run().catch(() => {});
+    await sleep(seconds * 1000);
+    const d = await tg(env, 'deleteMessage', { chat_id: params.chat_id, message_id: id });
+    if (d.ok || /not found/i.test(d.description || '')) {
+      await env.BD.prepare('DELETE FROM temp_msgs WHERE chat_id = ? AND message_id = ?').bind(chat, id).run().catch(() => {});
+    }
+    return r;
+  } catch (e) {
+    console.error('flash error', e);
+  }
+}
+
+// Уведомление в General, исчезает само. С groupMsgId это ответ на сообщение из топика, без него (null) просто сообщение.
+// Если Telegram не принял ответ на сообщение из другого топика, шлём в General без привязки.
+async function generalNotice(env, groupMsgId, text) {
+  const base = { chat_id: env.GROUP_ID, text, disable_notification: true };
+  const r = await flash(env, {
+    ...base,
+    message_thread_id: GENERAL_THREAD_ID,
+    ...(groupMsgId ? { reply_parameters: { message_id: groupMsgId, allow_sending_without_reply: true } } : {}),
+  });
+  if (!r?.ok) await flash(env, base);
+}
+
+// Сообщение у клиента уже исчезло: для нас это тоже успех
+const deleteOk = (r) => r.ok || /message to delete not found/i.test(r.description || '');
+const deleteReason = (r) =>
+  /can't be deleted|too old/i.test(r.description || '') ? 'сообщение старше 48 часов' : r.description || 'ошибка';
+
 // ---------- клиент -> группа ----------
 async function fromUser(m, env) {
   await ensureVkCols(env);
   const u = await env.BD.prepare(
-    'SELECT topic_id, banned, last_auto_reply FROM users WHERE user_id = ?'
+    'SELECT topic_id, banned, last_auto_reply, last_sender FROM users WHERE user_id = ?'
   ).bind(m.from.id).first();
   if (u?.banned) return;
 
@@ -1298,11 +1486,14 @@ async function fromUser(m, env) {
   }
 
   let topicId = u?.topic_id;
+  const prevSender = u?.last_sender || 'admin';
+  const needHeader = !topicId || prevSender !== 'tg';
   if (!topicId) topicId = await createTopic(m.from, env);
 
-  // обновляем имя/username для Mini App (не критично для переписки)
-  await env.BD.prepare("UPDATE users SET first_name = ?, last_name = ?, username = ?, blocked_bot = 0, last_channel = 'tg' WHERE user_id = ?")
-    .bind(m.from.first_name || null, m.from.last_name || null, m.from.username || null, m.from.id).run().catch(() => {});
+  // обновляем имя/username и сразу фиксируем last_sender = 'tg', чтобы при серии сообщений подряд «Переслано от» было только у первого
+  await env.BD.prepare(
+    "UPDATE users SET first_name = ?, last_name = ?, username = ?, blocked_bot = 0, last_channel = 'tg', last_sender = 'tg' WHERE user_id = ?"
+  ).bind(m.from.first_name || null, m.from.last_name || null, m.from.username || null, m.from.id).run().catch(() => {});
 
   // ответ клиента на конкретное сообщение
   let replyTo;
@@ -1313,22 +1504,29 @@ async function fromUser(m, env) {
     replyTo = row?.g;
   }
 
-  // Отправка в группу. Ответ на конкретное сообщение уходит копией с цитатой (одно сообщение):
-  // Telegram не позволяет пересланному сообщению быть ответом. Остальные сообщения пересылаем с плашкой «Переслано от».
-  const toGroup = async (tid) => {
-    if (replyTo) return copy(env, m.chat.id, m.message_id, env.GROUP_ID, tid, replyTo);
+  // Отправка в группу: первое сообщение после ответа администратора уходит через forwardMessage («Переслано от»),
+  // а следующие подряд сообщения до вашего ответа — через copyMessage (без лишней плашки).
+  // Ответ на конкретное сообщение всегда уходит копией с цитатой (Telegram не позволяет forwardMessage быть ответом).
+  const toGroup = async (tid, useHeader) => {
+    if (replyTo || !useHeader) return copy(env, m.chat.id, m.message_id, env.GROUP_ID, tid, replyTo);
     const f = await fwd(env, m.chat.id, m.message_id, env.GROUP_ID, tid);
     if (f.ok || /thread not found/i.test(f.description || '')) return f;
     console.error('forward failed, using copy', f.description);
     return copy(env, m.chat.id, m.message_id, env.GROUP_ID, tid);
   };
 
-  let r = await toGroup(topicId);
+  let r = await toGroup(topicId, needHeader);
   if (!r.ok && /thread not found/i.test(r.description || '')) {
     topicId = await createTopic(m.from, env); // топик удалили вручную
-    r = await toGroup(topicId);
+    r = await toGroup(topicId, true);
+    if (r.ok) {
+      await env.BD.prepare("UPDATE users SET last_sender = 'tg' WHERE user_id = ?").bind(m.from.id).run().catch(() => {});
+    }
   }
   if (!r.ok) {
+    if (needHeader) {
+      await env.BD.prepare('UPDATE users SET last_sender = ? WHERE user_id = ?').bind(prevSender, m.from.id).run().catch(() => {});
+    }
     console.error('send to group failed', r);
     return;
   }
@@ -1354,14 +1552,15 @@ async function createTopic(u, env) {
   const topicId = res.result.message_thread_id;
 
   await env.BD.prepare(
-    `INSERT INTO users (user_id, topic_id, name, last_channel) VALUES (?, ?, ?, 'tg')
-     ON CONFLICT(user_id) DO UPDATE SET topic_id = excluded.topic_id, name = excluded.name`
+    `INSERT INTO users (user_id, topic_id, name, last_channel, last_sender) VALUES (?, ?, ?, 'tg', 'admin')
+     ON CONFLICT(user_id) DO UPDATE SET topic_id = excluded.topic_id, name = excluded.name, last_sender = 'admin'`
   ).bind(u.id, topicId, title).run();
 
   await tg(env, 'sendMessage', {
     chat_id: env.GROUP_ID,
     message_thread_id: topicId,
     parse_mode: 'HTML',
+    reply_markup: TOPIC_UNPIN_MARKUP,
     text:
       `👤 <a href="tg://user?id=${u.id}">${esc(fullName)}</a>\n` +
       `ID: <code>${u.id}</code>\n` +
@@ -1369,6 +1568,178 @@ async function createTopic(u, env) {
       `\n<i>Сообщения, начинающиеся с //, пользователю не отправляются.</i>`,
   });
   return topicId;
+}
+
+// ---------- сторонние группы -> топик форума ----------
+let extGroupsReady;
+function ensureExtGroups(env) {
+  extGroupsReady ||= Promise.all([
+    env.BD.prepare(
+      'CREATE TABLE IF NOT EXISTS ext_groups (chat_id TEXT PRIMARY KEY, topic_id INTEGER NOT NULL, title TEXT, banned INTEGER DEFAULT 0, updated_at INTEGER, av_file_id TEXT, av_emoji_id TEXT, av_checked_at INTEGER, av_pending INTEGER DEFAULT 0)'
+    ).run().catch(() => {}),
+    env.BD.prepare('ALTER TABLE ext_groups ADD COLUMN av_file_id TEXT').run().catch(() => {}),
+    env.BD.prepare('ALTER TABLE ext_groups ADD COLUMN av_emoji_id TEXT').run().catch(() => {}),
+    env.BD.prepare('ALTER TABLE ext_groups ADD COLUMN av_checked_at INTEGER').run().catch(() => {}),
+    env.BD.prepare('ALTER TABLE ext_groups ADD COLUMN av_pending INTEGER DEFAULT 0').run().catch(() => {}),
+    env.BD.prepare('CREATE INDEX IF NOT EXISTS idx_ext_groups_topic ON ext_groups(topic_id)').run().catch(() => {}),
+    env.BD.prepare(
+      'CREATE TABLE IF NOT EXISTS ext_group_messages (chat_id TEXT NOT NULL, ext_msg_id INTEGER NOT NULL, group_msg_id INTEGER NOT NULL, created_at INTEGER, PRIMARY KEY (chat_id, ext_msg_id))'
+    ).run().catch(() => {}),
+    env.BD.prepare('CREATE INDEX IF NOT EXISTS idx_ext_gm_group_msg ON ext_group_messages(group_msg_id)').run().catch(() => {}),
+  ]);
+  return extGroupsReady;
+}
+
+const extGroupTitle = (chat) => ('👥 ' + (chat?.title || `Группа ${chat?.id || ''}`)).slice(0, 128);
+
+async function saveExtGroupMap(env, chatId, extMsgId, groupMsgId) {
+  await ensureExtGroups(env);
+  await env.BD.prepare(
+    'INSERT OR REPLACE INTO ext_group_messages (chat_id, ext_msg_id, group_msg_id, created_at) VALUES (?, ?, ?, ?)'
+  ).bind(String(chatId), extMsgId, groupMsgId, now()).run();
+  if (Math.random() < 0.02) {
+    await env.BD.prepare('DELETE FROM ext_group_messages WHERE created_at < ?').bind(now() - 3 * 86400).run();
+  }
+}
+
+async function migrateExtGroupId(env, oldChatId, newChatId) {
+  await ensureExtGroups(env);
+  const oldId = String(oldChatId);
+  const newId = String(newChatId);
+  if (!oldId || !newId || oldId === newId) return;
+  const existingNew = await env.BD.prepare('SELECT topic_id FROM ext_groups WHERE chat_id = ?').bind(newId).first();
+  if (!existingNew) {
+    await env.BD.prepare('UPDATE ext_groups SET chat_id = ?, updated_at = ? WHERE chat_id = ?')
+      .bind(newId, now(), oldId).run().catch(() => {});
+  }
+  await env.BD.prepare('UPDATE OR IGNORE ext_group_messages SET chat_id = ? WHERE chat_id = ?')
+    .bind(newId, oldId).run().catch(() => {});
+  await env.BD.prepare('UPDATE avatar_log SET ext_chat_id = ? WHERE ext_chat_id = ?')
+    .bind(newId, oldId).run().catch(() => {});
+}
+
+async function createExtGroupTopic(chat, env) {
+  await ensureExtGroups(env);
+  const title = extGroupTitle(chat);
+  const res = await tg(env, 'createForumTopic', { chat_id: env.GROUP_ID, name: title });
+  if (!res.ok) throw new Error('createForumTopic ext_group: ' + res.description);
+  const topicId = res.result.message_thread_id;
+
+  await env.BD.prepare(
+    `INSERT INTO ext_groups (chat_id, topic_id, title, updated_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(chat_id) DO UPDATE SET topic_id = excluded.topic_id, title = excluded.title, updated_at = excluded.updated_at`
+  ).bind(String(chat.id), topicId, chat.title || null, now()).run();
+
+  await tg(env, 'sendMessage', {
+    chat_id: env.GROUP_ID,
+    message_thread_id: topicId,
+    parse_mode: 'HTML',
+    reply_markup: TOPIC_UNPIN_MARKUP,
+    text:
+      `👥 <b>Группа:</b> ${esc(chat.title || 'Без названия')}\n` +
+      `Chat ID: <code>${esc(String(chat.id))}</code>\n` +
+      (chat.username ? `Username: @${esc(chat.username)}\n` : '') +
+      `\n<i>Все сообщения из этой группы пересылаются сюда. Ваши ответы из этого топика уходят в группу от имени бота. Сообщения с // в группу не отправляются.</i>`,
+  });
+  return topicId;
+}
+
+async function ensureExtGroupTopic(chat, env) {
+  await ensureExtGroups(env);
+  const chatId = String(chat.id);
+  const row = await env.BD.prepare('SELECT topic_id, title, banned FROM ext_groups WHERE chat_id = ?').bind(chatId).first();
+  if (row?.topic_id) {
+    if (chat.title && chat.title !== row.title) {
+      await env.BD.prepare('UPDATE ext_groups SET title = ?, updated_at = ? WHERE chat_id = ?')
+        .bind(chat.title, now(), chatId).run().catch(() => {});
+      await tg(env, 'editForumTopic', { chat_id: env.GROUP_ID, message_thread_id: row.topic_id, name: extGroupTitle(chat) }).catch(() => {});
+    }
+    return { topicId: row.topic_id, banned: !!row.banned, created: false };
+  }
+  const topicId = await createExtGroupTopic(chat, env);
+  return { topicId, banned: false, created: true };
+}
+
+async function fromExtGroup(m, env) {
+  const botId = Number(env.BOT_TOKEN.split(':')[0]);
+  if (m.from?.id === botId) return;
+
+  if (m.migrate_to_chat_id) {
+    await migrateExtGroupId(env, m.chat.id, m.migrate_to_chat_id);
+    return;
+  }
+  if (m.migrate_from_chat_id) {
+    await migrateExtGroupId(env, m.migrate_from_chat_id, m.chat.id);
+    return;
+  }
+
+  // При смене названия группы обновляем название топика
+  if (m.new_chat_title) {
+    await ensureExtGroups(env);
+    const row = await env.BD.prepare('SELECT topic_id FROM ext_groups WHERE chat_id = ?').bind(String(m.chat.id)).first();
+    if (row?.topic_id) {
+      await env.BD.prepare('UPDATE ext_groups SET title = ?, updated_at = ? WHERE chat_id = ?')
+        .bind(m.new_chat_title, now(), String(m.chat.id)).run().catch(() => {});
+      await tg(env, 'editForumTopic', {
+        chat_id: env.GROUP_ID,
+        message_thread_id: row.topic_id,
+        name: extGroupTitle({ id: m.chat.id, title: m.new_chat_title }),
+      }).catch(() => {});
+    }
+    return;
+  }
+
+  // Служебные события группы не пересылаем как сообщения
+  if (
+    m.new_chat_members || m.left_chat_member || m.new_chat_photo || m.delete_chat_photo ||
+    m.group_chat_created || m.supergroup_chat_created || m.pinned_message ||
+    m.forum_topic_created || m.forum_topic_edited || m.forum_topic_closed ||
+    m.forum_topic_reopened || m.general_forum_topic_hidden || m.general_forum_topic_unhidden
+  ) {
+    if (Array.isArray(m.new_chat_members) && m.new_chat_members.some((u) => u.id === botId)) {
+      await ensureExtGroupTopic(m.chat, env).catch((e) => console.error('ext group topic', e));
+      await checkExtGroupAvatar(env, m.chat, true).catch((e) => console.error('ext group avatar', e));
+    } else if (m.new_chat_photo || m.delete_chat_photo) {
+      await checkExtGroupAvatar(env, m.chat, true).catch((e) => console.error('ext group avatar', e));
+    }
+    return;
+  }
+
+  const info = await ensureExtGroupTopic(m.chat, env);
+  if (info.banned) return;
+  let topicId = info.topicId;
+  const chatId = String(m.chat.id);
+
+  let replyTo;
+  if (m.reply_to_message) {
+    const mp = await env.BD.prepare(
+      'SELECT group_msg_id AS g FROM ext_group_messages WHERE chat_id = ? AND ext_msg_id = ?'
+    ).bind(chatId, m.reply_to_message.message_id).first();
+    replyTo = mp?.g;
+  }
+
+  // В сторонней группе разные участники: обычные сообщения пересылаем через forwardMessage (видно автора),
+  // а ответы на конкретное сообщение — через copyMessage с цитатой (Telegram не разрешает reply для forwardMessage).
+  const toTopic = async (tid) => {
+    if (replyTo) return copy(env, m.chat.id, m.message_id, env.GROUP_ID, tid, replyTo);
+    const f = await fwd(env, m.chat.id, m.message_id, env.GROUP_ID, tid);
+    if (f.ok || /thread not found/i.test(f.description || '')) return f;
+    console.error('ext group forward failed, using copy', f.description);
+    return copy(env, m.chat.id, m.message_id, env.GROUP_ID, tid);
+  };
+
+  let r = await toTopic(topicId);
+  if (!r.ok && /thread not found/i.test(r.description || '')) {
+    topicId = await createExtGroupTopic(m.chat, env);
+    r = await toTopic(topicId);
+  }
+  if (!r.ok) {
+    console.error('ext group to topic failed', r);
+    return;
+  }
+  await saveExtGroupMap(env, chatId, m.message_id, r.result.message_id);
+  await env.BD.prepare('UPDATE ext_groups SET updated_at = ? WHERE chat_id = ?').bind(now(), chatId).run().catch(() => {});
+  await checkExtGroupAvatar(env, m.chat).catch((e) => console.error('ext group avatar', e));
 }
 
 // ---------- группа -> клиент ----------
@@ -1396,7 +1767,7 @@ async function fromGroupInner(m, env) {
   // Если в топике клиента закрепили сообщение — добавляем его в раздел «Закреп» для этого юзера
   if (m.pinned_message) {
     const tid = m.message_thread_id;
-    if (!tid) return;
+    if (!tid || tid === GENERAL_THREAD_ID) return;
     const row = await env.BD.prepare('SELECT user_id FROM users WHERE topic_id = ?').bind(tid).first();
     if (!row) return;
     await ensureCustomName(env);
@@ -1427,13 +1798,38 @@ async function fromGroupInner(m, env) {
   if (cmd && (await onCommand(m, env, cmd[1].toLowerCase(), (cmd[2] || '').trim()))) return;
 
   const tid = m.message_thread_id;
-  if (!tid) return;
+  if (!tid || tid === GENERAL_THREAD_ID) return;
   if ((m.text || m.caption || '').startsWith('//')) return; // заметка для команды
 
   const row = await env.BD.prepare(
     'SELECT user_id, vk_user_id, last_channel FROM users WHERE topic_id = ?'
   ).bind(tid).first();
-  if (!row) return;
+  if (!row) {
+    await ensureExtGroups(env);
+    const ext = await env.BD.prepare('SELECT chat_id FROM ext_groups WHERE topic_id = ?').bind(tid).first();
+    if (!ext) return;
+
+    let replyTo;
+    if (m.reply_to_message) {
+      const mp = await env.BD.prepare(
+        'SELECT ext_msg_id AS e FROM ext_group_messages WHERE chat_id = ? AND group_msg_id = ?'
+      ).bind(ext.chat_id, m.reply_to_message.message_id).first();
+      replyTo = mp?.e;
+    }
+
+    const r = await copy(env, m.chat.id, m.message_id, ext.chat_id, undefined, replyTo);
+    if (r.ok) {
+      await saveExtGroupMap(env, ext.chat_id, r.result.message_id, m.message_id);
+      await env.BD.prepare('UPDATE ext_groups SET updated_at = ? WHERE chat_id = ?').bind(now(), ext.chat_id).run().catch(() => {});
+    } else {
+      await tg(env, 'sendMessage', {
+        chat_id: m.chat.id,
+        message_thread_id: tid,
+        text: '⚠️ Не доставлено в группу: ' + (r.description || 'ошибка'),
+      });
+    }
+    return;
+  }
 
   // Принудительный выбор канала через /vk или /tg (в тексте или в подписи к медиа)
   const rawTextOrCap = m.text || m.caption || '';
@@ -1458,10 +1854,11 @@ async function fromGroupInner(m, env) {
     const rest = (forceVk[1] || '').trim();
     if (!rest && !hasMedia) {
       await env.BD.prepare("UPDATE users SET last_channel = 'vk' WHERE user_id = ?").bind(row.user_id).run().catch(() => {});
+      const vkBadge = await getVkBadge(env);
       await tg(env, 'sendMessage', {
         chat_id: m.chat.id,
         message_thread_id: tid,
-        text: '🔵 Канал переключён на <b>ВК</b>. Следующие сообщения (и медиа) уйдут в ВКонтакте.',
+        text: `${vkBadge} Канал переключён на <b>ВК</b>. Следующие сообщения (и медиа) уйдут в ВКонтакте.`,
         parse_mode: 'HTML',
         disable_notification: true,
       });
@@ -1541,7 +1938,7 @@ async function fromGroupInner(m, env) {
     };
     const vr = await vkApi(env, 'messages.send', sendParams);
     if (vr?.response) {
-      await env.BD.prepare("UPDATE users SET last_channel = 'vk' WHERE user_id = ?").bind(row.user_id).run().catch(() => {});
+      await env.BD.prepare("UPDATE users SET last_channel = 'vk', last_sender = 'admin' WHERE user_id = ?").bind(row.user_id).run().catch(() => {});
     } else {
       await tg(env, 'sendMessage', {
         chat_id: m.chat.id,
@@ -1566,7 +1963,7 @@ async function fromGroupInner(m, env) {
     const r = await tg(env, 'sendMessage', { chat_id: row.user_id, text: customText });
     if (r.ok) {
       await saveMap(env, row.user_id, r.result.message_id, m.message_id);
-      await env.BD.prepare("UPDATE users SET last_channel = 'tg' WHERE user_id = ?").bind(row.user_id).run().catch(() => {});
+      await env.BD.prepare("UPDATE users SET last_channel = 'tg', last_sender = 'admin' WHERE user_id = ?").bind(row.user_id).run().catch(() => {});
     } else {
       await tg(env, 'sendMessage', {
         chat_id: m.chat.id,
@@ -1588,7 +1985,7 @@ async function fromGroupInner(m, env) {
   const r = await copy(env, m.chat.id, m.message_id, row.user_id, undefined, replyTo, customText !== null ? customText : undefined);
   if (r.ok) {
     await saveMap(env, row.user_id, r.result.message_id, m.message_id);
-    await env.BD.prepare("UPDATE users SET last_channel = 'tg' WHERE user_id = ?").bind(row.user_id).run().catch(() => {});
+    await env.BD.prepare("UPDATE users SET last_channel = 'tg', last_sender = 'admin' WHERE user_id = ?").bind(row.user_id).run().catch(() => {});
   } else {
     if (/blocked by the user|user is deactivated/i.test(r.description || '')) {
       await env.BD.prepare('UPDATE users SET blocked_bot = 1 WHERE user_id = ?').bind(row.user_id).run().catch(() => {});
@@ -1639,13 +2036,33 @@ async function onEdit(m, env) {
       'SELECT user_id, user_msg_id FROM messages WHERE group_msg_id = ?'
     ).bind(m.message_id).first();
     if (!row) {
+      await ensureExtGroups(env);
+      const extRow = await env.BD.prepare(
+        'SELECT chat_id, ext_msg_id FROM ext_group_messages WHERE group_msg_id = ?'
+      ).bind(m.message_id).first();
+      if (extRow) {
+        const er = await mirrorEdit(env, m, extRow.chat_id, extRow.ext_msg_id);
+        if (!er.ok && !/not modified/i.test(er.description || '') && m.message_thread_id) {
+          await tg(env, 'sendMessage', {
+            chat_id: m.chat.id,
+            message_thread_id: m.message_thread_id,
+            text: '⚠️ Правку не удалось передать в группу: ' + (er.description || 'ошибка'),
+          });
+        }
+        return;
+      }
       // Связи с сообщением у клиента нет (старше 3 суток или не доставлялось): предупреждаем в General на несколько секунд.
       // Заметки «//», General и чужие топики не трогаем: их клиенту и не отправляли.
       const tid = m.message_thread_id;
-      if (!tid || (m.text || m.caption || '').startsWith('//')) return;
+      if (!tid || tid === GENERAL_THREAD_ID || (m.text || m.caption || '').startsWith('//')) return;
       const topic = await env.BD.prepare('SELECT user_id FROM users WHERE topic_id = ?').bind(tid).first();
-      if (topic) {
-        await generalNotice(env, m.message_id, '⚠️ Правка не передана клиенту: сообщение не связано с перепиской (возможно, старше 3 суток)');
+      const extTopic = topic ? null : await env.BD.prepare('SELECT chat_id FROM ext_groups WHERE topic_id = ?').bind(tid).first();
+      if (topic || extTopic) {
+        await generalNotice(
+          env,
+          m.message_id,
+          '⚠️ Правка не передана: сообщение не связано с перепиской (возможно, старше 3 суток)'
+        );
       }
       return;
     }
@@ -1656,6 +2073,36 @@ async function onEdit(m, env) {
         message_thread_id: m.message_thread_id,
         text: '⚠️ Правку не удалось передать клиенту: ' + (r.description || 'ошибка'),
       });
+    }
+    return;
+  }
+
+  if (m.chat.type === 'group' || m.chat.type === 'supergroup') {
+    await ensureExtGroups(env);
+    const row = await env.BD.prepare(
+      `SELECT x.group_msg_id, g.topic_id, g.banned FROM ext_group_messages x
+       JOIN ext_groups g ON g.chat_id = x.chat_id
+       WHERE x.chat_id = ? AND x.ext_msg_id = ?`
+    ).bind(String(m.chat.id), m.message_id).first();
+    if (!row || row.banned) return;
+    const r = await mirrorEdit(env, m, env.GROUP_ID, row.group_msg_id);
+    if (r.ok) {
+      await tg(env, 'sendMessage', {
+        chat_id: env.GROUP_ID,
+        message_thread_id: row.topic_id,
+        reply_parameters: { message_id: row.group_msg_id, allow_sending_without_reply: true },
+        text: '✏️ Сообщение в группе изменено',
+        disable_notification: true,
+      });
+    } else if (!/not modified/i.test(r.description || '')) {
+      await tg(env, 'sendMessage', {
+        chat_id: env.GROUP_ID,
+        message_thread_id: row.topic_id,
+        reply_parameters: { message_id: row.group_msg_id, allow_sending_without_reply: true },
+        text: '✏️ Сообщение в группе изменено, новая версия ниже:',
+        disable_notification: true,
+      });
+      await copy(env, m.chat.id, m.message_id, env.GROUP_ID, row.topic_id);
     }
   }
 }
@@ -1698,10 +2145,12 @@ async function onCommand(m, env, cmd, arg) {
   const known = ['ban', 'unban', 'app', 'del', 'delete', 'linkvk'];
   if (!known.includes(cmd)) return false; // неизвестная команда (/vk, /tg и др.) обрабатывается дальше
 
+  const isGeneral = !m.message_thread_id || m.message_thread_id === GENERAL_THREAD_ID;
+
   // В топике ответ остаётся. В General ничего не копится: команда убирается сразу, ответ через несколько секунд
   const say = async (text, extra = {}, long = false) => {
     const params = { chat_id: m.chat.id, message_thread_id: m.message_thread_id, text, parse_mode: 'HTML', ...extra };
-    if (m.message_thread_id) return tg(env, 'sendMessage', params);
+    if (!isGeneral) return tg(env, 'sendMessage', params);
     await tg(env, 'deleteMessage', { chat_id: m.chat.id, message_id: m.message_id }).catch(() => {});
     return flash(env, params, noticeSec(env, long));
   };
@@ -1724,7 +2173,7 @@ async function onCommand(m, env, cmd, arg) {
   }
 
   if (cmd === 'linkvk') {
-    if (!m.message_thread_id) {
+    if (isGeneral) {
       await say('Выполните команду <code>/linkvk 123456789</code> внутри топика клиента.');
       return true;
     }
@@ -1749,144 +2198,111 @@ async function onCommand(m, env, cmd, arg) {
     return true;
   }
 
+  if (cmd === 'del' || cmd === 'delete') {
+    await onDelete(m, env);
+    return true;
+  }
+
   if (cmd === 'ban' || cmd === 'unban') {
+    const val = cmd === 'ban' ? 1 : 0;
     let uid = Number(arg) || null;
-    if (!uid && m.message_thread_id) {
+    if (!uid && m.message_thread_id && m.message_thread_id !== GENERAL_THREAD_ID) {
       const r = await env.BD.prepare('SELECT user_id FROM users WHERE topic_id = ?').bind(m.message_thread_id).first();
       uid = r?.user_id;
+      if (!uid) {
+        await ensureExtGroups(env);
+        const ext = await env.BD.prepare('SELECT chat_id FROM ext_groups WHERE topic_id = ?').bind(m.message_thread_id).first();
+        if (ext) {
+          await env.BD.prepare('UPDATE ext_groups SET banned = ? WHERE chat_id = ?').bind(val, ext.chat_id).run();
+          await say(val ? '🚫 Группа заглушена: её сообщения больше не пересылаются.' : '✅ Пересылка из группы снова включена.');
+          return true;
+        }
+      }
     }
     if (!uid) {
-      await say('Выполните команду в топике клиента или укажите ID: /ban 123456789');
+      await say('Выполните команду в топике клиента/группы или укажите ID: /ban 123456789');
       return true;
     }
-    const val = cmd === 'ban' ? 1 : 0;
     const res = await env.BD.prepare('UPDATE users SET banned = ? WHERE user_id = ?').bind(val, uid).run();
     if (!res.meta.changes) await say('Клиент с таким ID не найден в базе.');
     else await say(val ? '🚫 Клиент заблокирован: его сообщения больше не пересылаются.' : '✅ Клиент разблокирован.');
     return true;
   }
 
-  if (cmd === 'del' || cmd === 'delete') {
-    await onDelete(m, env);
-    return true;
-  }
-
   return false;
 }
 
-// ---------- удаление сообщений ----------
-const GENERAL_THREAD_ID = 1; // топик General в форуме
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// Сколько секунд живёт временное сообщение (long: ответ с кнопкой, которую нужно успеть нажать)
-const noticeSec = (env, long = false) =>
-  Math.max(0, Number(long ? env.NOTICE_LONG_TTL_SEC ?? 20 : env.NOTICE_TTL_SEC ?? 6));
-
-// Временные сообщения записываются в базу: если воркер остановят до удаления, их дочистит cron или следующее уведомление
-let tempReady;
-const ensureTemp = (env) =>
-  (tempReady ||= env.BD.prepare(
-    'CREATE TABLE IF NOT EXISTS temp_msgs (chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, delete_at INTEGER NOT NULL, PRIMARY KEY (chat_id, message_id))'
-  ).run().catch(() => {}));
-
-// Удаляет временные сообщения, которые не успели удалиться сами (запас в 30 секунд, чтобы не задеть живые)
-async function sweepTemp(env, limit = 5) {
-  try {
-    await ensureTemp(env);
-    const { results } = await env.BD.prepare('SELECT chat_id, message_id FROM temp_msgs WHERE delete_at < ? LIMIT ?')
-      .bind(now(), limit).all();
-    for (const t of results || []) {
-      const d = await tg(env, 'deleteMessage', { chat_id: t.chat_id, message_id: t.message_id });
-      if (d.error_code === 429) break; // Telegram просит подождать, повторим в следующий раз
-      await env.BD.prepare('DELETE FROM temp_msgs WHERE chat_id = ? AND message_id = ?').bind(t.chat_id, t.message_id).run();
-    }
-  } catch (e) {
-    console.error('sweep error', e);
-  }
-}
-
-// Отправляет временное сообщение и через несколько секунд удаляет его
-async function flash(env, params, seconds = noticeSec(env)) {
-  try {
-    await sweepTemp(env);
-    const r = await tg(env, 'sendMessage', params);
-    if (!r.ok) return r;
-    const chat = String(params.chat_id);
-    const id = r.result.message_id;
-    await env.BD.prepare('INSERT OR REPLACE INTO temp_msgs (chat_id, message_id, delete_at) VALUES (?, ?, ?)')
-      .bind(chat, id, now() + Math.ceil(seconds) + 30).run().catch(() => {});
-    await sleep(seconds * 1000);
-    const d = await tg(env, 'deleteMessage', { chat_id: params.chat_id, message_id: id });
-    if (d.ok || /not found/i.test(d.description || '')) {
-      await env.BD.prepare('DELETE FROM temp_msgs WHERE chat_id = ? AND message_id = ?').bind(chat, id).run().catch(() => {});
-    }
-    return r;
-  } catch (e) {
-    console.error('flash error', e);
-  }
-}
-
-// Уведомление в General, исчезает само. С groupMsgId это ответ на сообщение из топика, без него (null) просто сообщение.
-// Если Telegram не принял ответ на сообщение из другого топика, шлём в General без привязки.
-async function generalNotice(env, groupMsgId, text) {
-  const base = { chat_id: env.GROUP_ID, text, disable_notification: true };
-  const r = await flash(env, {
-    ...base,
-    message_thread_id: GENERAL_THREAD_ID,
-    ...(groupMsgId ? { reply_parameters: { message_id: groupMsgId, allow_sending_without_reply: true } } : {}),
-  });
-  if (!r?.ok) await flash(env, base);
-}
-
-// Сообщение у клиента уже исчезло: для нас это тоже успех
-const deleteOk = (r) => r.ok || /message to delete not found/i.test(r.description || '');
-const deleteReason = (r) =>
-  /can't be deleted|too old/i.test(r.description || '') ? 'сообщение старше 48 часов' : r.description || 'ошибка';
-
-// /del ответом на сообщение в топике клиента
+// ---------- удаление сообщений (/del) ----------
 async function onDelete(m, env) {
   const tid = m.message_thread_id;
   const target = m.reply_to_message;
   const dropCommand = () =>
     tg(env, 'deleteMessage', { chat_id: m.chat.id, message_id: m.message_id }).catch(() => {});
 
-  const user = tid
-    ? await env.BD.prepare('SELECT user_id FROM users WHERE topic_id = ?').bind(tid).first()
-    : null;
+  const user =
+    tid && tid !== GENERAL_THREAD_ID
+      ? await env.BD.prepare('SELECT user_id FROM users WHERE topic_id = ?').bind(tid).first()
+      : null;
+  let ext = null;
+  if (!user && tid && tid !== GENERAL_THREAD_ID) {
+    await ensureExtGroups(env);
+    ext = await env.BD.prepare('SELECT chat_id FROM ext_groups WHERE topic_id = ?').bind(tid).first();
+  }
+
   // без ответа на конкретное сообщение reply_to_message в топике указывает на его заголовок
-  if (!user || !target || target.forum_topic_created || target.message_id === tid) {
+  if ((!user && !ext) || !target || target.forum_topic_created || target.message_id === tid) {
+    await dropCommand();
     await flash(env, {
       chat_id: m.chat.id,
-      message_thread_id: tid,
-      text: 'Ответьте командой /del на сообщение в топике клиента, которое нужно удалить.',
+      ...(tid ? { message_thread_id: tid } : {}),
+      text: 'Ответьте командой /del на сообщение в топике, которое нужно удалить.',
       disable_notification: true,
     });
-    await dropCommand();
     return;
   }
   await dropCommand();
 
-  const row = await env.BD.prepare(
-    'SELECT user_msg_id AS u FROM messages WHERE user_id = ? AND group_msg_id = ?'
-  ).bind(user.user_id, target.message_id).first();
-  if (!row) {
-    await generalNotice(env, target.message_id, '⚠️ Не удалено: сообщение старше 48 часов или не относится к переписке с клиентом');
-    return;
+  let remoteChatId, remoteMsgId;
+  if (user) {
+    const row = await env.BD.prepare(
+      'SELECT user_msg_id AS u FROM messages WHERE user_id = ? AND group_msg_id = ?'
+    ).bind(user.user_id, target.message_id).first();
+    if (!row) {
+      await generalNotice(env, target.message_id, '⚠️ Не удалено: сообщение старше 48 часов или не относится к переписке с клиентом');
+      return;
+    }
+    remoteChatId = user.user_id;
+    remoteMsgId = row.u;
+  } else {
+    const row = await env.BD.prepare(
+      'SELECT ext_msg_id AS e FROM ext_group_messages WHERE chat_id = ? AND group_msg_id = ?'
+    ).bind(ext.chat_id, target.message_id).first();
+    if (!row) {
+      await generalNotice(env, target.message_id, '⚠️ Не удалено: сообщение старше 48 часов или не относится к переписке с группой');
+      return;
+    }
+    remoteChatId = ext.chat_id;
+    remoteMsgId = row.e;
   }
 
-  // удаляем у клиента (и его сообщение, и копию нашего: бот может удалять и то и другое в личке)
-  const del = await tg(env, 'deleteMessage', { chat_id: user.user_id, message_id: row.u });
+  const del = await tg(env, 'deleteMessage', { chat_id: remoteChatId, message_id: remoteMsgId });
   if (!deleteOk(del)) {
     await generalNotice(env, target.message_id, '⚠️ Не удалено: ' + deleteReason(del));
     return;
   }
-  await env.BD.prepare('DELETE FROM messages WHERE user_id = ? AND group_msg_id = ?')
-    .bind(user.user_id, target.message_id).run().catch(() => {});
+  if (user) {
+    await env.BD.prepare('DELETE FROM messages WHERE user_id = ? AND group_msg_id = ?')
+      .bind(user.user_id, target.message_id).run().catch(() => {});
+  } else {
+    await env.BD.prepare('DELETE FROM ext_group_messages WHERE chat_id = ? AND group_msg_id = ?')
+      .bind(ext.chat_id, target.message_id).run().catch(() => {});
+  }
 
   const fromClient = target.from?.is_bot && !target.sender_chat;
   if (!fromClient) {
     // своё сообщение: у клиента удалено, убираем и у себя в топике
     const d = await tg(env, 'deleteMessage', { chat_id: m.chat.id, message_id: target.message_id });
-    if (!d.ok) {
+    if (!deleteOk(d)) {
       await generalNotice(env, target.message_id, '⚠️ У клиента удалено, а в топике не получилось: ' + (d.description || 'ошибка'));
     }
     return;
@@ -1898,7 +2314,7 @@ async function onDelete(m, env) {
   if (e.ok || /not modified/i.test(e.description || '')) return;
   // пересланное или медиа-сообщение текстом не заменить: удаляем его из топика, а «Сообщение удалено» на несколько секунд показываем в General
   const d = await tg(env, 'deleteMessage', { chat_id: m.chat.id, message_id: target.message_id });
-  if (!d.ok) {
+  if (!deleteOk(d)) {
     await generalNotice(env, target.message_id, '⚠️ У клиента удалено, а в топике не получилось: ' + (d.description || 'ошибка'));
     return;
   }
@@ -1908,6 +2324,45 @@ async function onDelete(m, env) {
 async function onCallback(q, env) {
   const [act, idStr] = (q.data || '').split(':');
   if (String(q.message?.chat?.id) !== String(env.GROUP_ID)) return;
+
+  if (act === 'topic_unpin') {
+    const admin = isAdminUser(env, q.from.id) || (await isAdminId(env, q.from.id));
+    if (!admin) {
+      await tg(env, 'answerCallbackQuery', { callback_query_id: q.id, text: 'Только для админов', show_alert: true });
+      return;
+    }
+    const chatId = q.message.chat.id;
+    const msgId = q.message.message_id;
+    const tid = q.message.message_thread_id;
+    const [unpinCard, unpinHeader] = await Promise.all([
+      tg(env, 'unpinChatMessage', { chat_id: chatId, message_id: msgId }).catch(() => ({ ok: false })),
+      tid && tid !== GENERAL_THREAD_ID && tid !== msgId
+        ? tg(env, 'unpinChatMessage', { chat_id: chatId, message_id: tid }).catch(() => ({ ok: false }))
+        : Promise.resolve({ ok: false }),
+    ]);
+    const ok = !!(unpinCard?.ok || unpinHeader?.ok);
+    const noRights = /not enough rights|can't unpin/i.test((unpinCard?.description || '') + ' ' + (unpinHeader?.description || ''));
+    if (noRights) {
+      await tg(env, 'answerCallbackQuery', {
+        callback_query_id: q.id,
+        text: 'У бота нет прав на открепление сообщений в группе',
+        show_alert: true,
+      });
+      return;
+    }
+    await Promise.all([
+      tg(env, 'editMessageReplyMarkup', {
+        chat_id: chatId,
+        message_id: msgId,
+        reply_markup: { inline_keyboard: [] },
+      }).catch(() => {}),
+      tg(env, 'answerCallbackQuery', {
+        callback_query_id: q.id,
+        text: ok ? 'Откреплено' : 'Сообщение уже не закреплено',
+      }).catch(() => {}),
+    ]);
+    return;
+  }
 
   if (act === 'vk_dismiss') {
     const admin = isAdminUser(env, q.from.id) || (await isAdminId(env, q.from.id));
@@ -2015,13 +2470,43 @@ async function saveMap(env, userId, userMsgId, groupMsgId) {
 
 // =====================  MINI APP: API  =====================
 
-// Пользователь заблокировал/разблокировал бота (личный чат: chat.id = user_id)
+// Блокировка бота в личке + добавление/удаление бота в сторонних группах
 async function onMyChatMember(ev, env) {
-  if (ev.chat.type !== 'private') return;
   const status = ev.new_chat_member?.status;
-  if (status !== 'kicked' && status !== 'member') return;
-  await env.BD.prepare('UPDATE users SET blocked_bot = ? WHERE user_id = ?')
-    .bind(status === 'kicked' ? 1 : 0, ev.chat.id).run();
+  if (ev.chat.type === 'private') {
+    if (status !== 'kicked' && status !== 'member') return;
+    await env.BD.prepare('UPDATE users SET blocked_bot = ? WHERE user_id = ?')
+      .bind(status === 'kicked' ? 1 : 0, ev.chat.id).run();
+    return;
+  }
+
+  if ((ev.chat.type === 'group' || ev.chat.type === 'supergroup') && String(ev.chat.id) !== String(env.GROUP_ID)) {
+    const oldStatus = ev.old_chat_member?.status;
+    if (status === 'member' || status === 'administrator') {
+      const info = await ensureExtGroupTopic(ev.chat, env);
+      await checkExtGroupAvatar(env, ev.chat, info.created).catch((e) => console.error('ext group avatar', e));
+      if (!info.created && (oldStatus === 'left' || oldStatus === 'kicked')) {
+        await tg(env, 'sendMessage', {
+          chat_id: env.GROUP_ID,
+          message_thread_id: info.topicId,
+          text: `ℹ️ Бот снова добавлен в группу «${ev.chat.title || ev.chat.id}».`,
+          disable_notification: true,
+        }).catch(() => {});
+      }
+    } else if (status === 'left' || status === 'kicked') {
+      await ensureExtGroups(env);
+      const row = await env.BD.prepare('SELECT topic_id FROM ext_groups WHERE chat_id = ?')
+        .bind(String(ev.chat.id)).first();
+      if (row?.topic_id) {
+        await tg(env, 'sendMessage', {
+          chat_id: env.GROUP_ID,
+          message_thread_id: row.topic_id,
+          text: `ℹ️ Бот удалён из группы «${ev.chat.title || ev.chat.id}».`,
+          disable_notification: true,
+        }).catch(() => {});
+      }
+    }
+  }
 }
 
 // ADMIN_USER_ID: один ID или несколько через запятую, например 123456789,987654321
@@ -2045,6 +2530,15 @@ function ensureCustomName(env) {
   return customNameReady;
 }
 
+let accessColReady;
+function ensureAccessCol(env) {
+  accessColReady ||= DB(env)
+    .prepare('ALTER TABLE users ADD COLUMN can_view INTEGER DEFAULT 0')
+    .run()
+    .catch(() => {});
+  return accessColReady;
+}
+
 async function getContent(env, kind) {
   try { const v = JSON.parse((await getSetting(env, kind)) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
 }
@@ -2060,7 +2554,7 @@ async function botName(env) {
 
 // Создаёт недостающие колонки и таблицы (ошибки «уже существует» безвредны)
 // Страница /setup: таблица с галочками вместо сырого JSON (сырой ответ: добавить &json=1 к адресу)
-function setupPage({ origin, set, cmdsDm, cmds, menu, schema, me }) {
+function setupPage({ origin, set, cmdsDm, cmds, menu, schema, me, vkEmoji }) {
   const tgRow = (name, r, okNote) => ({ name, ok: !!r?.ok, note: r?.ok ? okNote : r?.description || 'нет ответа от Telegram' });
   const tgRows = [
     tgRow('Вебхук', set, 'установлен: ' + origin),
@@ -2068,6 +2562,7 @@ function setupPage({ origin, set, cmdsDm, cmds, menu, schema, me }) {
     tgRow('Команды в группе', cmds, 'обновлены'),
     tgRow('Кнопка «Меню»', menu, 'мини-приложение подключено'),
     tgRow('Бот', me, me?.result ? `${me.result.first_name || ''} (@${me.result.username || ''})` : ''),
+    tgRow('Иконка ВК (эмодзи)', vkEmoji, vkEmoji?.emoji_id ? 'ID: ' + vkEmoji.emoji_id : 'готово'),
   ];
   // «колонка уже есть» — это норма: ALTER TABLE ADD COLUMN в SQLite не умеет «если нет»
   const dbRows = Object.entries(schema || {}).map(([name, v]) => {
@@ -2132,17 +2627,28 @@ async function ensureSchema(env) {
   await run('last_name', 'ALTER TABLE users ADD COLUMN last_name TEXT');
   await run('username', 'ALTER TABLE users ADD COLUMN username TEXT');
   await run('hidden', 'ALTER TABLE users ADD COLUMN hidden INTEGER DEFAULT 0');
+  await run('can_view', 'ALTER TABLE users ADD COLUMN can_view INTEGER DEFAULT 0');
   await run('blocked_bot', 'ALTER TABLE users ADD COLUMN blocked_bot INTEGER DEFAULT 0');
   await run('custom_name', 'ALTER TABLE users ADD COLUMN custom_name TEXT');
   await run('custom_username', 'ALTER TABLE users ADD COLUMN custom_username TEXT');
   await run('vk_user_id', 'ALTER TABLE users ADD COLUMN vk_user_id INTEGER');
   await run('last_channel', "ALTER TABLE users ADD COLUMN last_channel TEXT DEFAULT 'tg'");
+  await run('last_sender', "ALTER TABLE users ADD COLUMN last_sender TEXT DEFAULT 'admin'");
   await run('idx_users_vk', 'CREATE INDEX IF NOT EXISTS idx_users_vk ON users(vk_user_id)');
   await run('avatar_log', 'CREATE TABLE IF NOT EXISTS avatar_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, emoji_id TEXT, created_at INTEGER)');
   await run('avatars', 'CREATE TABLE IF NOT EXISTS avatars (user_id INTEGER PRIMARY KEY, file_unique_id TEXT, emoji_id TEXT, checked_at INTEGER, pending INTEGER DEFAULT 0)');
+  await run('schedule_v2', 'CREATE TABLE IF NOT EXISTS schedule_v2 (day TEXT NOT NULL, kind TEXT NOT NULL, note TEXT, PRIMARY KEY (day, kind))');
   await run('pins', 'CREATE TABLE IF NOT EXISTS pins (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, group_msg_id INTEGER, text TEXT NOT NULL, created_at INTEGER)');
   await run('temp_msgs', 'CREATE TABLE IF NOT EXISTS temp_msgs (chat_id TEXT NOT NULL, message_id INTEGER NOT NULL, delete_at INTEGER NOT NULL, PRIMARY KEY (chat_id, message_id))');
-  await run('schedule_v2','CREATE TABLE IF NOT EXISTS schedule_v2 (day TEXT NOT NULL, kind TEXT NOT NULL, note TEXT, PRIMARY KEY (day, kind))');
+  await run('avatar_log_ext', 'ALTER TABLE avatar_log ADD COLUMN ext_chat_id TEXT');
+  await run('ext_groups', 'CREATE TABLE IF NOT EXISTS ext_groups (chat_id TEXT PRIMARY KEY, topic_id INTEGER NOT NULL, title TEXT, banned INTEGER DEFAULT 0, updated_at INTEGER, av_file_id TEXT, av_emoji_id TEXT, av_checked_at INTEGER, av_pending INTEGER DEFAULT 0)');
+  await run('ext_av_file', 'ALTER TABLE ext_groups ADD COLUMN av_file_id TEXT');
+  await run('ext_av_emoji', 'ALTER TABLE ext_groups ADD COLUMN av_emoji_id TEXT');
+  await run('ext_av_checked', 'ALTER TABLE ext_groups ADD COLUMN av_checked_at INTEGER');
+  await run('ext_av_pending', 'ALTER TABLE ext_groups ADD COLUMN av_pending INTEGER DEFAULT 0');
+  await run('idx_ext_groups_topic', 'CREATE INDEX IF NOT EXISTS idx_ext_groups_topic ON ext_groups(topic_id)');
+  await run('ext_group_messages', 'CREATE TABLE IF NOT EXISTS ext_group_messages (chat_id TEXT NOT NULL, ext_msg_id INTEGER NOT NULL, group_msg_id INTEGER NOT NULL, created_at INTEGER, PRIMARY KEY (chat_id, ext_msg_id))');
+  await run('idx_ext_gm_group_msg', 'CREATE INDEX IF NOT EXISTS idx_ext_gm_group_msg ON ext_group_messages(group_msg_id)');
   return out;
 }
 
@@ -2205,6 +2711,20 @@ async function resolveRef(ref, env) {
   return null;
 }
 
+async function groupRefFor(chatId, env) {
+  return 'g_' + (await refFor('grp:' + String(chatId), env));
+}
+
+async function resolveGroupRef(ref, env) {
+  if (typeof ref !== 'string' || !ref.startsWith('g_')) return null;
+  await ensureExtGroups(env);
+  const { results } = await DB(env).prepare('SELECT chat_id FROM ext_groups').all();
+  for (const r of results) {
+    if (safeEqual(await groupRefFor(r.chat_id, env), ref)) return r.chat_id;
+  }
+  return null;
+}
+
 // ---------- ответы ----------
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -2229,13 +2749,14 @@ function validateHeader(h) {
 
 // Список коллег (без звёздочек избранного и без данных владельца; только Telegram-пользователи user_id > 0)
 async function listColleagues(env, viewerId) {
+  await ensureAccessCol(env);
   const admins = JSON.stringify(adminIds(env));
   const isAdm = isAdminUser(env, viewerId);
-  const sql = `SELECT user_id, first_name, last_name, name, username, hidden, blocked_bot, custom_name, custom_username
+  const sql = `SELECT user_id, first_name, last_name, name, username, hidden, blocked_bot, custom_name, custom_username, COALESCE(can_view, 0) AS can_view
                  FROM users
                 WHERE topic_id IS NOT NULL AND user_id > 0 AND user_id != ?1 AND user_id NOT IN (SELECT value FROM json_each(?2))
                   AND COALESCE(banned,0) = 0
-                  AND (?3 = 1 OR (COALESCE(hidden,0) = 0 AND COALESCE(blocked_bot,0) = 0))
+                  AND (?3 = 1 OR (COALESCE(hidden,0) = 0 AND COALESCE(blocked_bot,0) = 0 AND COALESCE(can_view,0) = 1))
                 ORDER BY COALESCE(first_name, name) COLLATE NOCASE`;
   const { results } = await DB(env).prepare(sql).bind(viewerId, admins, isAdm ? 1 : 0).all();
 
@@ -2246,7 +2767,7 @@ async function listColleagues(env, viewerId) {
       name: u.custom_name || [first, u.last_name].filter(Boolean).join(' '),
       initial: (u.custom_name || first).trim().charAt(0).toUpperCase(),
       username: u.custom_username || u.username || null,
-      ...(isAdm ? { hidden: !!u.hidden, blocked: !!u.blocked_bot } : {}),
+      ...(isAdm ? { hidden: !!u.hidden, blocked: !!u.blocked_bot, canView: !!u.can_view } : {}),
     };
   }));
 }
@@ -2272,35 +2793,57 @@ async function listPins(env, viewerId, isAdm) {
 }
 
 // Данные для /api/me и /api/bootstrap (одни и те же, чтобы ответы не расходились)
-async function loadMe(env, isAdmin) {
-  const [qr, header, bot, banner] = await Promise.all([
+async function loadMe(env, isAdmin, canView = isAdmin) {
+  const bot = await botName(env);
+  if (!isAdmin && !canView) {
+    // Для заглушки отдаём только баннер (null, если его нет или он скрыт)
+    return { isAdmin: false, canView: false, bot, banner: await getBannerInfo(env, false) };
+  }
+  const [qr, header, banner] = await Promise.all([
     DB(env).prepare("SELECT 1 AS x FROM settings WHERE key = 'qr_png'").first(),
     getHeader(env),
-    botName(env),
     getBannerInfo(env, isAdmin),
   ]);
-  return { isAdmin, header, bot, qr: !!qr, banner };
+  return { isAdmin, canView: true, header, bot, qr: !!qr, banner };
 }
 
 async function loadSchedule(env) {
+  await ensureSchedule(env);
   const { results } = await DB(env).prepare('SELECT day, kind, note FROM schedule_v2 ORDER BY day').all();
   return results.map((r) => ({ d: r.day, k: r.kind, n: r.note || '' }));
 }
 
 // Журнал новых аватарок (виден только админам, проверка прав — у вызывающего)
 async function loadAvatarLog(env) {
+  await Promise.all([ensureAvatars(env), ensureExtGroups(env)]);
   const { results } = await DB(env).prepare(
-    `SELECT l.id, l.user_id, l.created_at,
-            (a.emoji_id = l.emoji_id AND COALESCE(a.pending, 0) = 0) AS actual,
-            u.first_name, u.last_name, u.name, u.custom_name
+    `SELECT l.id, l.user_id, l.ext_chat_id, l.created_at,
+            CASE
+              WHEN l.ext_chat_id IS NOT NULL THEN (g.av_emoji_id = l.emoji_id AND COALESCE(g.av_pending, 0) = 0)
+              ELSE (a.emoji_id = l.emoji_id AND COALESCE(a.pending, 0) = 0)
+            END AS actual,
+            u.first_name, u.last_name, u.name, u.custom_name,
+            g.title AS group_title
        FROM avatar_log l
-       LEFT JOIN users u ON u.user_id = l.user_id
-       LEFT JOIN avatars a ON a.user_id = l.user_id
+       LEFT JOIN users u ON u.user_id = l.user_id AND l.ext_chat_id IS NULL
+       LEFT JOIN avatars a ON a.user_id = l.user_id AND l.ext_chat_id IS NULL
+       LEFT JOIN ext_groups g ON g.chat_id = l.ext_chat_id
       ORDER BY l.id DESC LIMIT 50`
   ).all();
   return Promise.all(results.map(async (r) => {
+    if (r.ext_chat_id) {
+      const base = (r.group_title || 'Группа').trim();
+      return {
+        id: r.id,
+        ref: await groupRefFor(r.ext_chat_id, env),
+        name: `${base} · Группа`,
+        initial: groupInitial(base),
+        at: r.created_at,
+        actual: !!r.actual,
+      };
+    }
     const base = userLabel(r);
-    const nm = r.user_id < 0 && !/\[ВК\]/.test(base) ? `${base} [ВК]` : base;
+    const nm = r.user_id < 0 ? `${base.replace(/\s*\[ВК\]\s*$/i, '')} · VK` : base;
     return { id: r.id, ref: await refFor(r.user_id, env), name: nm, initial: base.charAt(0).toUpperCase(), at: r.created_at, actual: !!r.actual };
   }));
 }
@@ -2366,6 +2909,19 @@ async function vkPhotoResponse(env, vkId) {
   });
 }
 
+async function groupPhotoResponse(env, chatId) {
+  const ch = await tg(env, 'getChat', { chat_id: chatId });
+  const fid = ch.ok && (ch.result?.photo?.small_file_id || ch.result?.photo?.big_file_id);
+  if (!fid) return new Response(null, { status: 404 });
+  const file = await tg(env, 'getFile', { file_id: fid });
+  if (!file.ok || !file.result?.file_path) return new Response(null, { status: 404 });
+  const img = await fetch(`https://api.telegram.org/file/bot${env.BOT_TOKEN}/${file.result.file_path}`);
+  if (!img.ok) return new Response(null, { status: 404 });
+  return new Response(img.body, {
+    headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' },
+  });
+}
+
 // ---------- роутер ----------
 async function handleApi(request, env) {
   const url = new URL(request.url);
@@ -2381,8 +2937,12 @@ async function handleApi(request, env) {
   const isAdmin = isAdminUser(env, me);
 
   // 2. Доступ только тем, кто есть в базе и не заблокирован
-  const row = await DB(env).prepare('SELECT banned, first_name, last_name, username FROM users WHERE user_id = ?').bind(me).first();
+  await ensureAccessCol(env);
+  const row = await DB(env)
+    .prepare('SELECT banned, first_name, last_name, username, COALESCE(can_view, 0) AS can_view FROM users WHERE user_id = ?')
+    .bind(me).first();
   if (!isAdmin && (!row || row.banned)) return json({ error: 'forbidden' }, 403);
+  const canView = isAdmin || !!(row && row.can_view);
 
   // Схему создаёт /setup (ensureSchema): DDL на каждом холодном старте тормозил открытие.
   // Имя в базе обновляем только если оно изменилось.
@@ -2395,14 +2955,23 @@ async function handleApi(request, env) {
 
   try {
     if (path === '/api/me' && request.method === 'GET') {
-      return json(await loadMe(env, isAdmin));
+      return json(await loadMe(env, isAdmin, canView));
     }
 
     // Всё для запуска мини-аппа одним запросом: шапка, коллеги, закрепы, уведомления, график
-    // и (только админам) журнал аватарок. Раньше приложение слало их отдельными запросами.
+    // и (только админам) журнал аватарок. Если доступ к странице не открыт — возвращаем только флаг заглушки (и баннер).
     if (path === '/api/bootstrap' && request.method === 'GET') {
+      if (!canView) {
+        return json({
+          me: await loadMe(env, false, false),
+          colleagues: [],
+          pins: [],
+          notifications: [],
+          schedule: [],
+        });
+      }
       const [meData, colleagues, pins, notifications, schedule, avlog] = await Promise.all([
-        loadMe(env, isAdmin),
+        loadMe(env, isAdmin, true),
         listColleagues(env, me),
         listPins(env, me, isAdmin),
         getContent(env, 'notifications'),
@@ -2412,61 +2981,27 @@ async function handleApi(request, env) {
       return json({ me: meData, colleagues, pins, notifications, schedule, ...(isAdmin ? { avlog } : {}) });
     }
 
-    if (path === '/api/colleagues' && request.method === 'GET') {
-      return json({ items: await listColleagues(env, me) });
+    // Аватар бота и картинка баннера доступны и на экране заглушки, остальные данные — только при открытом доступе
+    if (!canView && path !== '/api/photo/bot' && !(path === '/api/banner' && request.method === 'GET')) {
+      return json({ error: 'access_restricted' }, 403);
     }
 
-    // График: читают все, правит только владелец.
-    // На один день можно отметить работу и «занят» одновременно; отпуск исключает остальное.
-    if (path === '/api/schedule') {
+    if (path === '/api/colleagues') {
       if (request.method === 'GET') {
-        return json({ items: await loadSchedule(env) });
-      }
-      if (request.method === 'PUT') {
-        if (!isAdmin) return json({ error: 'forbidden' }, 403);
-        const b = await request.json().catch(() => ({}));
-        if (typeof b.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(b.date)) return json({ error: 'bad_request' }, 400);
-        if (!['work', 'busy', 'vacation'].includes(b.kind)) return json({ error: 'bad_request' }, 400);
-        if (!b.on) {
-          await DB(env).prepare('DELETE FROM schedule_v2 WHERE day = ? AND kind = ?').bind(b.date, b.kind).run();
-          return json({ ok: true });
-        }
-        let note = typeof b.note === 'string' ? b.note.trim() : '';
-        if (b.kind === 'vacation') note = '';
-        if (note.length > 200 || LEAK.test(note)) return json({ error: 'Некорректный текст' }, 400);
-        if (b.kind === 'work' && note && !/^\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}$/.test(note)) {
-          return json({ error: 'Формат времени: 09:00-18:00' }, 400);
-        }
-        if (b.kind === 'vacation') {
-          await DB(env).prepare('DELETE FROM schedule_v2 WHERE day = ?').bind(b.date).run();
-        } else {
-          await DB(env).prepare("DELETE FROM schedule_v2 WHERE day = ? AND kind = 'vacation'").bind(b.date).run();
-        }
-        await DB(env).prepare(
-          'INSERT INTO schedule_v2 (day, kind, note) VALUES (?1, ?2, ?3) ON CONFLICT(day, kind) DO UPDATE SET note = ?3'
-        ).bind(b.date, b.kind, note).run();
-        return json({ ok: true });
-      }
-    }
-
-    // QR-код: смотрят все, загружает и удаляет только владелец
-    if (path === '/api/qr') {
-      if (request.method === 'GET') {
-        const v = await getSetting(env, 'qr_png');
-        if (!v) return new Response(null, { status: 404 });
-        return new Response(Uint8Array.from(atob(v), (c) => c.charCodeAt(0)), {
-          headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=300' },
-        });
-      }
-      if (!isAdmin) return json({ error: 'forbidden' }, 403);
-      if (request.method === 'POST') {
-        const b = await request.json().catch(() => ({}));
-        if (typeof b.png !== 'string' || b.png.length > 700000 || !/^[A-Za-z0-9+/=]+$/.test(b.png)) return json({ error: 'bad_request' }, 400);
-        await setSetting(env, 'qr_png', b.png);
-        return json({ ok: true });
+        return json({ items: await listColleagues(env, me) });
       }
       if (request.method === 'DELETE') {
-        await delSetting(env, 'qr_png');
+        if (!isAdmin) return json({ error: 'forbidden' }, 403);
+        const ref = url.searchParams.get('ref') || '';
+        const target = ref ? await resolveRef(ref, env) : null;
+        if (!target || isAdminUser(env, target)) return json({ error: 'not_found' }, 404);
+        await Promise.all([
+          DB(env).prepare('DELETE FROM messages WHERE user_id = ?').bind(target).run().catch(() => {}),
+          DB(env).prepare('DELETE FROM pins WHERE user_id = ?').bind(target).run().catch(() => {}),
+          DB(env).prepare('DELETE FROM avatar_log WHERE user_id = ?').bind(target).run().catch(() => {}),
+          DB(env).prepare('DELETE FROM avatars WHERE user_id = ?').bind(target).run().catch(() => {}),
+        ]);
+        await DB(env).prepare('DELETE FROM users WHERE user_id = ?').bind(target).run();
         return json({ ok: true });
       }
     }
@@ -2502,19 +3037,30 @@ async function handleApi(request, env) {
       }
     }
 
-    // Очередь аватарок: мини-апп (владелец) рисует круг и присылает PNG
+    // Очередь аватарок: мини-апп (владелец) рисует круг и присылает PNG (личные чаты, ВК и сторонние группы)
     if (path === '/api/avatars/pending' && request.method === 'GET') {
       if (!isAdmin) return json({ error: 'forbidden' }, 403);
-      const { results } = await DB(env).prepare(
-        `SELECT a.user_id, u.first_name, u.last_name, u.name, u.custom_name
-           FROM avatars a LEFT JOIN users u ON u.user_id = a.user_id
-          WHERE a.pending = 1 AND a.user_id NOT IN (SELECT value FROM json_each(?1))
-          ORDER BY a.rowid LIMIT 10`
-      ).bind(JSON.stringify(adminIds(env))).all();
-      return json({ items: await Promise.all(results.map(async (r) => {
+      await Promise.all([ensureAvatars(env), ensureExtGroups(env)]);
+      const [{ results: userRes }, { results: grpRes }] = await Promise.all([
+        DB(env).prepare(
+          `SELECT a.user_id, u.first_name, u.last_name, u.name, u.custom_name
+             FROM avatars a LEFT JOIN users u ON u.user_id = a.user_id
+            WHERE a.pending = 1 AND a.user_id NOT IN (SELECT value FROM json_each(?1))
+            ORDER BY a.rowid LIMIT 10`
+        ).bind(JSON.stringify(adminIds(env))).all(),
+        DB(env).prepare(
+          'SELECT chat_id, title FROM ext_groups WHERE COALESCE(av_pending, 0) = 1 ORDER BY updated_at DESC LIMIT 10'
+        ).all(),
+      ]);
+      const userItems = await Promise.all(userRes.map(async (r) => {
         const nm = userLabel(r);
         return { ref: await refFor(r.user_id, env), name: nm, initial: initials(r) };
-      })) });
+      }));
+      const grpItems = await Promise.all(grpRes.map(async (g) => {
+        const nm = (g.title || 'Группа').trim();
+        return { ref: await groupRefFor(g.chat_id, env), name: nm, initial: groupInitial(nm) };
+      }));
+      return json({ items: [...userItems, ...grpItems].slice(0, 10) });
     }
 
     // Журнал новых аватарок: виден только админам (показывается в «Уведомлениях»)
@@ -2525,21 +3071,42 @@ async function handleApi(request, env) {
 
     if (path === '/api/avatars/log' && request.method === 'DELETE') {
       if (!isAdmin) return json({ error: 'forbidden' }, 403);
+      await Promise.all([ensureAvatars(env), ensureExtGroups(env)]);
       const id = Number(url.searchParams.get('id'));
-      const l = id ? await DB(env).prepare('SELECT user_id, emoji_id FROM avatar_log WHERE id = ?').bind(id).first() : null;
+      const l = id ? await DB(env).prepare('SELECT user_id, ext_chat_id, emoji_id FROM avatar_log WHERE id = ?').bind(id).first() : null;
       if (!l) return json({ error: 'not_found' }, 404);
       const err = await deleteEmoji(env, l.emoji_id);
       if (err) return json({ error: 'tg: ' + err }, 502);
       await DB(env).prepare('DELETE FROM avatar_log WHERE id = ?').bind(id).run();
-      await DB(env).prepare('UPDATE avatars SET emoji_id = NULL WHERE user_id = ? AND emoji_id = ?').bind(l.user_id, l.emoji_id).run();
+      if (l.ext_chat_id) {
+        await DB(env).prepare('UPDATE ext_groups SET av_emoji_id = NULL WHERE chat_id = ? AND av_emoji_id = ?').bind(l.ext_chat_id, l.emoji_id).run();
+      } else {
+        await DB(env).prepare('UPDATE avatars SET emoji_id = NULL WHERE user_id = ? AND emoji_id = ?').bind(l.user_id, l.emoji_id).run();
+      }
       return json({ ok: true });
     }
 
     if (path === '/api/avatars/emoji' && request.method === 'POST') {
       if (!isAdmin) return json({ error: 'forbidden' }, 403);
+      await Promise.all([ensureAvatars(env), ensureExtGroups(env)]);
       const body = await request.json().catch(() => ({}));
+      if (typeof body.ref !== 'string' || typeof body.png !== 'string' || body.png.length > 400000) {
+        return json({ error: 'bad_request' }, 400);
+      }
+      if (body.ref.startsWith('g_')) {
+        const chatId = await resolveGroupRef(body.ref, env);
+        if (!chatId) return json({ error: 'not_found' }, 404);
+        const g = await DB(env).prepare('SELECT av_pending FROM ext_groups WHERE chat_id = ?').bind(chatId).first();
+        if (!g) return json({ error: 'not_found' }, 404);
+        const bytes = Uint8Array.from(atob(body.png), (c) => c.charCodeAt(0));
+        const res = await makeEmoji(env, bytes);
+        if (res.error) return json({ error: 'tg: ' + res.error }, 502);
+        await DB(env).prepare('UPDATE ext_groups SET av_emoji_id = ?, av_pending = 0 WHERE chat_id = ?').bind(res.emoji, chatId).run();
+        await DB(env).prepare('INSERT INTO avatar_log (user_id, ext_chat_id, emoji_id, created_at) VALUES (0, ?, ?, ?)').bind(chatId, res.emoji, now()).run();
+        return json({ ok: true });
+      }
       const target = body.ref ? await resolveRef(body.ref, env) : null;
-      if (!target || typeof body.png !== 'string' || body.png.length > 400000) return json({ error: 'bad_request' }, 400);
+      if (!target) return json({ error: 'bad_request' }, 400);
       const a = await DB(env).prepare('SELECT pending FROM avatars WHERE user_id = ?').bind(target).first();
       if (!a) return json({ error: 'not_found' }, 404);
       const bytes = Uint8Array.from(atob(body.png), (c) => c.charCodeAt(0));
@@ -2550,7 +3117,65 @@ async function handleApi(request, env) {
       return json({ ok: true });
     }
 
-    // Рекламный баннер: смотрят все (если не скрыт), загружает/скрывает/удаляет только владелец
+    // Расписание: читают все, правит только владелец.
+    // На один день можно отметить работу и «занят» одновременно; отпуск исключает остальное.
+    if (path === '/api/schedule') {
+      await ensureSchedule(env);
+      if (request.method === 'GET') {
+        return json({ items: await loadSchedule(env) });
+      }
+      if (request.method === 'PUT') {
+        if (!isAdmin) return json({ error: 'forbidden' }, 403);
+        const b = await request.json().catch(() => ({}));
+        if (typeof b.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(b.date)) return json({ error: 'bad_request' }, 400);
+        if (!['work', 'busy', 'vacation'].includes(b.kind)) return json({ error: 'bad_request' }, 400);
+        if (!b.on) {
+          await DB(env).prepare('DELETE FROM schedule_v2 WHERE day = ? AND kind = ?').bind(b.date, b.kind).run();
+          return json({ ok: true });
+        }
+        let note = typeof b.note === 'string' ? b.note.trim() : '';
+        if (b.kind === 'vacation') note = '';
+        if (note.length > 200 || LEAK.test(note)) return json({ error: 'Некорректный текст' }, 400);
+        if (b.kind === 'work' && note && !/^\d{1,2}:\d{2}\s*[-–—]\s*\d{1,2}:\d{2}$/.test(note)) {
+          return json({ error: 'Формат времени: 09:00-18:00' }, 400);
+        }
+        if (b.kind === 'vacation') {
+          await DB(env).prepare('DELETE FROM schedule_v2 WHERE day = ?').bind(b.date).run();
+        } else {
+          await DB(env).prepare("DELETE FROM schedule_v2 WHERE day = ? AND kind = 'vacation'").bind(b.date).run();
+        }
+        await DB(env).prepare(
+          'INSERT INTO schedule_v2 (day, kind, note) VALUES (?1, ?2, ?3) ON CONFLICT(day, kind) DO UPDATE SET note = ?3'
+        ).bind(b.date, b.kind, note).run();
+        return json({ ok: true });
+      }
+    }
+
+    // QR-код бота: картинка PNG в base64 лежит в settings, загружает владелец
+    if (path === '/api/qr') {
+      if (request.method === 'GET') {
+        const b64 = await getSetting(env, 'qr_png');
+        if (!b64) return new Response(null, { status: 404 });
+        return new Response(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), {
+          headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=3600' },
+        });
+      }
+      if (request.method === 'POST') {
+        if (!isAdmin) return json({ error: 'forbidden' }, 403);
+        const body = await request.json().catch(() => ({}));
+        const png = typeof body.png === 'string' ? body.png : '';
+        if (!png || png.length > 700000 || !/^[A-Za-z0-9+/=]+$/.test(png) || !png.startsWith('iVBOR')) return json({ error: 'bad_request' }, 400);
+        await setSetting(env, 'qr_png', png);
+        return json({ ok: true });
+      }
+      if (request.method === 'DELETE') {
+        if (!isAdmin) return json({ error: 'forbidden' }, 403);
+        await delSetting(env, 'qr_png');
+        return json({ ok: true });
+      }
+    }
+
+    // Рекламный баннер: смотрят все (если не скрыт, в том числе на заглушке), загружает/скрывает/удаляет только владелец
     if (path === '/api/banner') {
       if (request.method === 'GET') {
         const meta = await getBannerMeta(env);
@@ -2593,6 +3218,11 @@ async function handleApi(request, env) {
     if (path.startsWith('/api/photo/') && request.method === 'GET') {
       const seg = path.slice('/api/photo/'.length);
       if (seg === 'bot') return photoResponse(env, Number(env.BOT_TOKEN.split(':')[0]));
+      if (seg.startsWith('g_')) {
+        const chatId = await resolveGroupRef(seg, env);
+        if (!chatId) return new Response(null, { status: 404 });
+        return groupPhotoResponse(env, chatId);
+      }
       const target = await resolveRef(seg, env);
       if (!target || isAdminUser(env, target)) return new Response(null, { status: 404 });
       return target < 0 ? vkPhotoResponse(env, Math.abs(target)) : photoResponse(env, target);
@@ -2625,6 +3255,16 @@ async function handleApi(request, env) {
       const target = body.ref ? await resolveRef(body.ref, env) : null;
       if (!target) return json({ error: 'not_found' }, 404);
       await DB(env).prepare('UPDATE users SET hidden = ? WHERE user_id = ?').bind(body.hidden ? 1 : 0, target).run();
+      return json({ ok: true });
+    }
+
+    if (path === '/api/access' && request.method === 'POST') {
+      if (!isAdmin) return json({ error: 'forbidden' }, 403);
+      await ensureAccessCol(env);
+      const body = await request.json().catch(() => ({}));
+      const target = body.ref ? await resolveRef(body.ref, env) : null;
+      if (!target) return json({ error: 'not_found' }, 404);
+      await DB(env).prepare('UPDATE users SET can_view = ? WHERE user_id = ?').bind(body.allowed ? 1 : 0, target).run();
       return json({ ok: true });
     }
 
@@ -2684,9 +3324,37 @@ function ensureAvatars(env) {
       'CREATE TABLE IF NOT EXISTS avatars (user_id INTEGER PRIMARY KEY, file_unique_id TEXT, emoji_id TEXT, checked_at INTEGER, pending INTEGER DEFAULT 0)'
     ).run().catch(() => {});
     await DB(env).prepare('ALTER TABLE avatars ADD COLUMN pending INTEGER DEFAULT 0').run().catch(() => {});
-    await DB(env).prepare('CREATE TABLE IF NOT EXISTS avatar_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, emoji_id TEXT, created_at INTEGER)').run().catch(() => {});
+    await DB(env).prepare('CREATE TABLE IF NOT EXISTS avatar_log (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, emoji_id TEXT, created_at INTEGER, ext_chat_id TEXT)').run().catch(() => {});
+    await DB(env).prepare('ALTER TABLE avatar_log ADD COLUMN ext_chat_id TEXT').run().catch(() => {});
   })();
   return avReady;
+}
+
+function groupInitial(title) {
+  const words = String(title || '').trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2) return ((Array.from(words[0])[0] || '') + (Array.from(words[1])[0] || '')).toUpperCase();
+  return (Array.from(words[0] || '')[0] || 'Г').toUpperCase();
+}
+
+async function checkExtGroupAvatar(env, chat, force = false) {
+  await Promise.all([ensureAvatars(env), ensureExtGroups(env)]);
+  const chatId = String(chat.id);
+  const t = now();
+  const row = await DB(env).prepare('SELECT av_file_id, av_checked_at FROM ext_groups WHERE chat_id = ?').bind(chatId).first();
+  if (!row) return;
+  if (!force && row.av_checked_at && t - row.av_checked_at < AVATAR_CHECK_EVERY) return;
+
+  const r = await tg(env, 'getChat', { chat_id: chatId });
+  if (!r.ok) return;
+  const uid = r.result?.photo?.small_file_unique_id || r.result?.photo?.big_file_unique_id || null;
+
+  if (row.av_checked_at && (row.av_file_id || null) === uid) {
+    await DB(env).prepare('UPDATE ext_groups SET av_checked_at = ? WHERE chat_id = ?').bind(t, chatId).run();
+    return;
+  }
+  await DB(env).prepare(
+    'UPDATE ext_groups SET av_file_id = ?, av_checked_at = ?, av_pending = 1 WHERE chat_id = ?'
+  ).bind(uid, t, chatId).run();
 }
 
 const userLabel = (r) => {
@@ -2815,4 +3483,13 @@ async function deleteEmoji(env, emojiId) {
   const r = await tg(env, 'deleteStickerFromSet', { sticker: fid });
   if (!r.ok && !/not found|invalid/i.test(r.description || '')) return r.description || 'ошибка';
   return null;
+}
+
+let schedReady;
+function ensureSchedule(env) {
+  schedReady ||= DB(env)
+    .prepare('CREATE TABLE IF NOT EXISTS schedule_v2 (day TEXT NOT NULL, kind TEXT NOT NULL, note TEXT, PRIMARY KEY (day, kind))')
+    .run()
+    .catch(() => {});
+  return schedReady;
 }
